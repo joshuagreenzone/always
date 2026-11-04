@@ -3,6 +3,7 @@
 header('Content-Type: application/json');
 
 require_once '../../config/database.php';
+require_once __DIR__ . '/../../services/scan_transition.php';
 
 try {
     $database = new Database();
@@ -23,12 +24,17 @@ try {
     $deliveryFilter = '';
     $params = [':accId' => $accId];
     if ($bottleNumber !== '') {
-        $match = $db->prepare("SELECT odt.DeliveryID,
+        // Report a recent pickup before filtering it out of pending orders.
+        $bottle = $db->prepare('SELECT BottleID FROM bottles WHERE BottleNumber = ?');
+        $bottle->execute([$bottleNumber]);
+        $bottleId = $bottle->fetchColumn();
+        if ($bottleId) requireRiderScanOwnership($db, (int) $bottleId, 'PICKUP_SCAN', $accId);
+        $match = $db->prepare("SELECT odt.DeliveryID, odt.OrderID,
             EXISTS (SELECT 1 FROM pickup p JOIN delivery_pickup_transaction dpt
                 ON dpt.PickUpID = p.PickUpID WHERE p.DeliveryID = odt.DeliveryID
                 AND dpt.BottleID = odt.BottleID) AS AlreadyPickedUp,
             EXISTS (SELECT 1 FROM bottle_scan_event e WHERE e.ODTID = odt.ODTID
-                AND e.EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN')
+                AND e.EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN', 'PICKUP_SCAN')
                 AND e.IsCycleJump = 1) AS ReturnedWithoutPickup
             FROM order_delivery_transaction odt
             JOIN bottles b ON b.BottleID = odt.BottleID
@@ -36,6 +42,26 @@ try {
         $match->execute([$bottleNumber]);
         $deliveryFilter = ' AND d.DeliveryID = :matchedDeliveryId';
         $matched = $match->fetch(PDO::FETCH_ASSOC);
+        $expectedDeliveryId = (int) ($_GET['deliveryId'] ?? 0);
+        $expectedOrderId = (int) ($_GET['orderId'] ?? 0);
+        // A missing bottle cannot identify its customer. The rider must select
+        // the assigned order first; confirmation checks remaining type slots.
+        $unregistered = !$bottleId;
+        if ($bottleId && !$matched) {
+            $tracked = $db->prepare('SELECT 1 FROM unregistered_qrs WHERE BottleID = ?');
+            $tracked->execute([(int) $bottleId]);
+            $unregistered = (bool) $tracked->fetchColumn();
+        }
+        if ($unregistered && !$matched && $expectedDeliveryId > 0 && $expectedOrderId > 0) {
+            $matched = ['DeliveryID' => $expectedDeliveryId, 'OrderID' => $expectedOrderId,
+                'AlreadyPickedUp' => false, 'ReturnedWithoutPickup' => false];
+        }
+        if (($expectedDeliveryId > 0 && (!$matched || (int) $matched['DeliveryID'] !== $expectedDeliveryId))
+            || ($expectedOrderId > 0 && (!$matched || (int) $matched['OrderID'] !== $expectedOrderId))) {
+            $selected = $expectedOrderId > 0 ? "Order #$expectedOrderId" : 'the selected order';
+            $actual = $matched ? ' It belongs to Order #' . (int) $matched['OrderID'] . '.' : '';
+            throw new DomainException("Bottle $bottleNumber does not belong to $selected.$actual");
+        }
         $params[':matchedDeliveryId'] = $matched && !$matched['AlreadyPickedUp'] && !$matched['ReturnedWithoutPickup']
             ? (int) $matched['DeliveryID'] : 0;
     }
@@ -55,7 +81,7 @@ try {
             o.CustomerID,
             c.CustomerName,
             oi.OrderItemID,
-            oi.BottleTypeID,
+            b.BottleTypeID,
             bt.BottleType,
 
             COUNT(DISTINCT odt.BottleID) AS DeliveredBottleCount,
@@ -116,7 +142,7 @@ try {
         -- physical pickup scan was omitted. It does not invent a pickup event.
         LEFT JOIN (
             SELECT DISTINCT ODTID FROM bottle_scan_event
-            WHERE EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN')
+            WHERE EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN', 'PICKUP_SCAN')
               AND IsCycleJump = 1
               AND ODTID IS NOT NULL
         ) returned ON returned.ODTID = odt.ODTID
@@ -205,7 +231,11 @@ try {
         'matchedBottleNumber' => $bottleNumber !== '' ? $bottleNumber : null
     ]);
 
+} catch (DomainException $e) {
+    http_response_code(409);
+    echo json_encode(['success' => false, 'message' => $e->getMessage()]);
 } catch (PDOException $e) {
+    error_log('Pickup orders: ' . $e->getMessage());
     http_response_code(500);
 
     echo json_encode([

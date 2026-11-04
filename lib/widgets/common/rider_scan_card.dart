@@ -27,13 +27,19 @@ class PendingBottleList extends StatelessWidget {
   final String title;
   final List<String> bottles;
   final ValueChanged<String>? onRemove;
+  final Set<String>? unregisteredBottles;
 
   const PendingBottleList({
     super.key,
     required this.title,
     required this.bottles,
     this.onRemove,
+    this.unregisteredBottles,
   });
+
+  bool _isUnregistered(String number) => unregisteredBottles == null
+      ? isUnregisteredQr(number)
+      : unregisteredBottles!.contains(number.toLowerCase());
 
   @override
   Widget build(BuildContext context) => RiderScanCard(
@@ -49,21 +55,21 @@ class PendingBottleList extends StatelessWidget {
       ...bottles.map(
         (number) => ListTile(
           contentPadding: EdgeInsets.zero,
-          tileColor: isUnregisteredQr(number) ? Colors.orange.shade50 : null,
+          tileColor: _isUnregistered(number) ? Colors.orange.shade50 : null,
           leading: Icon(
             Icons.check_circle_outline,
-            color: isUnregisteredQr(number) ? Colors.orange : AppColors.success,
+            color: _isUnregistered(number) ? Colors.orange : AppColors.success,
           ),
           title: Text(
             number,
             style: TextStyle(
-              color: isUnregisteredQr(number) ? Colors.orange.shade900 : null,
+              color: _isUnregistered(number) ? Colors.orange.shade900 : null,
             ),
           ),
           subtitle: Text(
-            isUnregisteredQr(number)
-                ? 'Unregistered QR · Ready to confirm'
-                : 'Ready to confirm',
+            _isUnregistered(number)
+                ? 'Unregistered bottle'
+                : 'Registered bottle',
           ),
           trailing: onRemove == null
               ? null

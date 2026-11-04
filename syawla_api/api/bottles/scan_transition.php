@@ -3,6 +3,7 @@
 header('Content-Type: application/json');
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../services/scan_transition.php';
+require_once __DIR__ . '/../../services/unregistered_qr.php';
 
 try {
     $number = trim((string) ($_GET['bottleNumber'] ?? ''));
@@ -15,13 +16,16 @@ try {
     $stmt->execute([$number]);
     $id = $stmt->fetchColumn();
     if (!$id) {
-        http_response_code(404);
-        echo json_encode(['success' => false, 'message' => 'Bottle not found.']);
-        exit;
+        validateScanQr($number);
+        // Missing bottles have no history yet. This preview does not save them.
+        $id = 0;
     }
     echo json_encode(['success' => true, 'data' => scanTransition($db, (int) $id, $eventType)]);
 } catch (InvalidArgumentException $e) {
     http_response_code(400);
+    echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+} catch (DomainException $e) {
+    http_response_code(409);
     echo json_encode(['success' => false, 'message' => $e->getMessage()]);
 } catch (Throwable $e) {
     error_log('Scan transition: ' . $e->getMessage());

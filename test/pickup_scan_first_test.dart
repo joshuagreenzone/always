@@ -48,8 +48,10 @@ class PickupService extends RiderService {
   @override
   Future<PickupOrder> getPickupOrderForBottle(
     int accId,
-    String bottleNumber,
-  ) async {
+    String bottleNumber, {
+    int? expectedOrderId,
+    int? expectedDeliveryId,
+  }) async {
     lookups++;
     if (bottleNumber == 'UNKNOWN') throw Exception('No pending pickup found.');
     return order(bottleNumber == 'OTHER' ? 99 : 42);
@@ -152,7 +154,10 @@ void main() {
       await enter(tester, 'B-1');
       expect(service.lookups, previousLookups);
       await enter(tester, 'OTHER');
-      expect(find.textContaining('belongs to Order #99'), findsOneWidget);
+      expect(
+        find.textContaining('does not belong to Order #42'),
+        findsOneWidget,
+      );
       expect(find.text('Order #99'), findsNothing);
       expect(find.text('Order #42'), findsOneWidget);
       final remove = find.byTooltip('Remove B-1 from scanned list');

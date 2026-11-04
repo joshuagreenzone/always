@@ -162,6 +162,10 @@ try {
      * ---------------------------------------------------------
      */
 
+    $db->beginTransaction();
+    saveUnregisteredQr($db, $bottleNumber, $accId,
+        (int) ($input['bottleTypeId'] ?? $delivery['BottleTypeID']));
+
     $bottleSql = "
         SELECT
             b.BottleID,
@@ -260,6 +264,9 @@ try {
     ]);
 
     $delivered = $deliveredStmt->fetch();
+    if (!$delivered) {
+        $delivered = unregisteredPickupSlot($db, $bottleId, $orderId, $deliveryId);
+    }
 
     if (!$delivered) {
 
@@ -268,7 +275,7 @@ try {
         echo json_encode([
             'success' => false,
             'message' =>
-                'This bottle was not recorded as delivered for this customer.'
+                'This bottle does not belong to the selected order. It was not recorded as delivered for this order.'
         ]);
 
         exit;
@@ -336,7 +343,7 @@ try {
             ON dpt.PickUpID = p.PickUpID AND dpt.BottleID = odt.BottleID
         LEFT JOIN (
             SELECT DISTINCT ODTID FROM bottle_scan_event
-            WHERE EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN')
+            WHERE EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN', 'PICKUP_SCAN')
               AND IsCycleJump = 1 AND ODTID IS NOT NULL
         ) returned ON returned.ODTID = odt.ODTID
         WHERE odt.DeliveryID = :deliveryId
@@ -420,18 +427,19 @@ try {
      * ---------------------------------------------------------
      */
 
-    $db->beginTransaction();
+    if (!$db->inTransaction()) $db->beginTransaction();
 
     try {
         requireHealthyBottle($db, $bottleId, true);
         $db->prepare('SELECT BottleID FROM bottles WHERE BottleID = ? FOR UPDATE')->execute([$bottleId]);
         $returnedStmt = $db->prepare("SELECT 1 FROM bottle_scan_event WHERE ODTID = ?
-            AND EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN')
+            AND EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN', 'PICKUP_SCAN')
             AND IsCycleJump = 1 LIMIT 1");
         $returnedStmt->execute([(int) $delivered['ODTID']]);
         if ($returnedStmt->fetchColumn()) {
             throw new DomainException('This bottle has already returned to the station for this delivery.');
         }
+        requireRiderScanOwnership($db, $bottleId, 'PICKUP_SCAN', $accId);
         $transition = requireScanTransition($db, $bottleId, 'PICKUP_SCAN',
             $input['jumpReason'] ?? null,
             array_key_exists('previousScanEventId', $input) ? ($input['previousScanEventId'] ?? 0) : null);
@@ -528,6 +536,7 @@ try {
                 DeliveryID,
                 PickUpID,
                 DPTID,
+                ODTID,
                 ScanDateTime,
                 Latitude,
                 Longitude,
@@ -546,6 +555,7 @@ try {
                 :deliveryId,
                 :pickUpId,
                 :dptId,
+                :odtId,
                 CURRENT_TIMESTAMP,
                 :latitude,
                 :longitude,
@@ -568,6 +578,7 @@ try {
             ':deliveryId' => $deliveryId,
             ':pickUpId' => $pickUpId,
             ':dptId' => $dptId,
+            ':odtId' => (int) $delivered['ODTID'],
             ':latitude' => $latitude,
             ':longitude' => $longitude,
             ':locationAccuracy' => $locationAccuracy
@@ -638,7 +649,7 @@ try {
             ON dpt.PickUpID = p.PickUpID AND dpt.BottleID = odt.BottleID
         LEFT JOIN (
             SELECT DISTINCT ODTID FROM bottle_scan_event
-            WHERE EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN')
+            WHERE EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN', 'PICKUP_SCAN')
               AND IsCycleJump = 1 AND ODTID IS NOT NULL
         ) returned ON returned.ODTID = odt.ODTID
         WHERE odt.DeliveryID = :deliveryId

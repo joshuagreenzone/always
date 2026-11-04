@@ -108,7 +108,9 @@ try {
         $saved = [];
 
         foreach ($bottleNumbers as $bottleNumber) {
-            saveUnregisteredQr($db, $bottleNumber, $accId, (int) ($jumpDetails[strtolower($bottleNumber)]['bottleTypeId'] ?? 0));
+            // New bottles are registered inside this transaction, so a failed
+            // refill rolls back their registration as well.
+            saveUnregisteredQr($db, $bottleNumber, $accId, (int) ($jumpDetails[strtolower($bottleNumber)]['bottleTypeId'] ?? 0), true);
             // Lock the bottle record during validation and saving.
             $stmt = $db->prepare("
                 SELECT

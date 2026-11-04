@@ -11,7 +11,7 @@ function pickupRemaining(PDO $db, int $riderId, int $deliveryId): int
     if (!preg_match('/\$sql = "(.*?)";/s', $source, $match)) {
         throw new RuntimeException('Pickup queue query was not found.');
     }
-    $stmt = $db->prepare($match[1]);
+    $stmt = $db->prepare(str_replace('{$deliveryFilter}', '', $match[1]));
     $stmt->execute([':accId' => $riderId]);
     $remaining = 0;
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {

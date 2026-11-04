@@ -8,7 +8,9 @@ import '../models/pickup_order.dart';
 import 'api_service.dart';
 
 class RiderService {
-  final ApiService _apiService = ApiService();
+  final ApiService _apiService;
+  RiderService({ApiService? apiService})
+    : _apiService = apiService ?? ApiService();
   List<Map<String, dynamic>> dispenserAssignments = [];
 
   // ============================================================
@@ -284,12 +286,19 @@ class RiderService {
 
   Future<PickupOrder> getPickupOrderForBottle(
     int accId,
-    String bottleNumber,
-  ) async {
+    String bottleNumber, {
+    int? expectedOrderId,
+    int? expectedDeliveryId,
+  }) async {
     try {
       final response = await _apiService.dio.get(
         'api/rider/get_pickup_orders.php',
-        queryParameters: {'accId': accId, 'bottleNumber': bottleNumber},
+        queryParameters: {
+          'accId': accId,
+          'bottleNumber': bottleNumber,
+          'orderId': ?expectedOrderId,
+          'deliveryId': ?expectedDeliveryId,
+        },
       );
       final body = response.data;
       if (body is! Map || body['success'] != true) {
@@ -307,7 +316,7 @@ class RiderService {
       }
       if (rows is! List || rows.length != 1) {
         throw Exception(
-          'No pending pickup assigned to you was found for this bottle.',
+          'No pending pickup assigned to you was found for this bottle. For an unregistered bottle, select its order from Assigned Orders first.',
         );
       }
       return PickupOrder.fromJson(Map<String, dynamic>.from(rows.single));
@@ -413,8 +422,14 @@ class RiderService {
   }
 
   String _getDioMessage(DioException e) {
+    final body = e.response?.data;
+    if (body is Map &&
+        body['message'] is String &&
+        (body['message'] as String).trim().isNotEmpty) {
+      return body['message'] as String;
+    }
     if (e.response?.statusCode == 400) {
-      return 'Invalid rider account.';
+      return 'The request was not accepted. Check the order details and try again.';
     }
 
     if (e.response?.statusCode == 500) {
@@ -425,6 +440,6 @@ class RiderService {
       return 'Unable to connect to the server.';
     }
 
-    return 'Unable to load assigned orders.';
+    return 'Unable to complete the request. Please try again.';
   }
 }

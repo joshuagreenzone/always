@@ -7,6 +7,7 @@ require_once '../../config/database.php';
 require_once __DIR__ . '/../../services/bottle_condition.php';
 require_once __DIR__ . '/../../services/bottle_cycle.php';
 require_once __DIR__ . '/../../services/payment_billing.php';
+require_once __DIR__ . '/../../services/unassigned_pickup.php';
 
 $db = null;
 
@@ -29,6 +30,14 @@ try {
     $deliveryId = (int) ($input['deliveryId'] ?? 0);
     $bottles = $input['bottles'] ?? [];
 
+    if ($orderId === 0 && $deliveryId === 0 && $accId > 0) {
+        if (!is_array($bottles)) throw new InvalidArgumentException('Invalid pickup batch.');
+        $db->beginTransaction();
+        $result = saveUnassignedPickupBatch($db, $accId, $bottles);
+        $db->commit();
+        echo json_encode(['success' => true, 'data' => $result]);
+        return;
+    }
     /*
      * Basic validation.
      */
@@ -156,6 +165,7 @@ try {
             'accuracy' => $accuracy,
             'jumpReason' => $bottle['jumpReason'] ?? null,
             'bottleTypeId' => $bottle['bottleTypeId'] ?? null,
+            'bottleOwner' => $bottle['bottleOwner'] ?? null,
             'previousScanEventId' => $bottle['previousScanEventId'] ?? null
         ];
     }
@@ -314,7 +324,7 @@ try {
         LIMIT 1
     ");
     $returnedStmt = $db->prepare("SELECT 1 FROM bottle_scan_event
-        WHERE ODTID = :odtId AND EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN')
+        WHERE ODTID = :odtId AND EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN', 'PICKUP_SCAN')
           AND IsCycleJump = 1
         LIMIT 1");
 
@@ -383,7 +393,7 @@ try {
      */
     foreach ($normalizedBottles as $pendingBottle) {
         $bottleNumber = $pendingBottle['bottleNumber'];
-        saveUnregisteredQr($db, $bottleNumber, $accId, (int) ($pendingBottle['bottleTypeId'] ?? 0));
+        saveUnregisteredQr($db, $bottleNumber, $accId, (int) ($pendingBottle['bottleTypeId'] ?? 0), true, $pendingBottle['bottleOwner'] ?? null);
 
         $bottleStmt->execute([
             ':bottleNumber' => $bottleNumber
@@ -412,9 +422,13 @@ try {
         $odt = $odtStmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$odt) {
+            $odt = unregisteredPickupSlot($db, $bottleId, $orderId, $deliveryId);
+        }
+
+        if (!$odt) {
             throw new DomainException(
                 'Bottle ' . $bottleNumber
-                . ' was not delivered on this delivery and cannot be picked up.'
+                . ' does not belong to the selected order or delivery and cannot be picked up.'
             );
         }
 
@@ -423,6 +437,7 @@ try {
         if ($returnedStmt->fetchColumn()) {
             throw new DomainException('Bottle ' . $bottleNumber . ' has already returned to the station for this delivery.');
         }
+        requireRiderScanOwnership($db, $bottleId, 'PICKUP_SCAN', $accId);
         $transition = requireScanTransition($db, $bottleId, 'PICKUP_SCAN',
             $pendingBottle['jumpReason'] ?? null,
             array_key_exists('previousScanEventId', $pendingBottle) ? ($pendingBottle['previousScanEventId'] ?? 0) : null);
@@ -498,7 +513,7 @@ try {
             ON dpt.PickUpID = p.PickUpID AND dpt.BottleID = odt.BottleID
         LEFT JOIN (
             SELECT DISTINCT ODTID FROM bottle_scan_event
-            WHERE EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN')
+            WHERE EventType IN ('UNLOAD_SCAN', 'REFILL_SCAN', 'LOAD_SCAN', 'PICKUP_SCAN')
               AND IsCycleJump = 1 AND ODTID IS NOT NULL
         ) returned ON returned.ODTID = odt.ODTID
         WHERE odt.DeliveryID = :deliveryId
@@ -599,12 +614,12 @@ try {
         ]
     ]);
 
-} catch (DomainException $e) {
+} catch (DomainException | InvalidArgumentException | UnexpectedValueException $e) {
     if ($db !== null && $db->inTransaction()) {
         $db->rollBack();
     }
 
-    http_response_code(400);
+    http_response_code($e instanceof UnexpectedValueException ? 403 : 400);
 
     echo json_encode([
         'success' => false,

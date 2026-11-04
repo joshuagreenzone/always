@@ -17,6 +17,7 @@ Future<Map<String, dynamic>?> checkScanJump({
   required String eventType,
   ScanTransitionService? service,
   Map<String, dynamic>? initialTransition,
+  int? batchBottleCount,
 }) async {
   final transition =
       initialTransition ??
@@ -60,7 +61,9 @@ Future<Map<String, dynamic>?> checkScanJump({
               ),
               const SizedBox(height: 10),
               Text(
-                'Bottle $bottleNumber was not scanned at ${_scanLabel(transition['expectedPreviousEventType'])}. Tell us why you are continuing.',
+                batchBottleCount == null
+                    ? 'Bottle $bottleNumber was not scanned at ${_scanLabel(transition['expectedPreviousEventType'])}. Tell us why you are continuing.'
+                    : '$batchBottleCount unregistered bottles were not scanned at ${_scanLabel(transition['expectedPreviousEventType'])}. Enter one reason for all of these bottles.',
                 style: const TextStyle(color: Color(0xFF71869A), fontSize: 12),
               ),
               const SizedBox(height: 12),

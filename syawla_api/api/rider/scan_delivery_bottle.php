@@ -177,6 +177,10 @@ try {
      * ---------------------------------------------------------
      */
 
+    $db->beginTransaction();
+    saveUnregisteredQr($db, $bottleNumber, $accId,
+        (int) ($input['bottleTypeId'] ?? $delivery['BottleTypeID']));
+
     $bottleSql = "
         SELECT
             b.BottleID,
@@ -578,7 +582,7 @@ try {
      * ---------------------------------------------------------
      */
 
-    $db->beginTransaction();
+    if (!$db->inTransaction()) $db->beginTransaction();
 
     try {
         // Recheck assignment, cancellation and capacity while holding the parent rows.
@@ -596,6 +600,7 @@ try {
         requireBottleReadyForDelivery($db, $bottleId);
         $db->prepare('SELECT BottleID FROM bottles WHERE BottleID = ? FOR UPDATE')->execute([$bottleId]);
         verifyVehicleBottle($db, $accId, $bottleNumber, 'DELIVERY', true);
+        requireRiderScanOwnership($db, $bottleId, 'DELIVERY_SCAN', $accId);
         $transition = requireScanTransition($db, $bottleId, 'DELIVERY_SCAN',
             $input['jumpReason'] ?? null,
             array_key_exists('previousScanEventId', $input) ? ($input['previousScanEventId'] ?? 0) : null);

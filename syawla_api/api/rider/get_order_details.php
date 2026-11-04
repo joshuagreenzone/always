@@ -62,7 +62,9 @@ try {
 
         WHERE o.OrderID = :orderId
           AND d.AccID = :accId
+          AND d.DeliveryStatus NOT IN ('CANCELLED', 'DELETED')
 
+        ORDER BY d.DeliveryID DESC
         LIMIT 1
     ";
 

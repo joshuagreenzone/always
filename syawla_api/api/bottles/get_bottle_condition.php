@@ -39,13 +39,15 @@ try {
         if (!isset(SCAN_EXPECTED_PREVIOUS[$eventType])) {
             throw new InvalidArgumentException('Invalid scan type.');
         }
-        $bottle['transition'] = scanTransition($db, $bottle['bottleId'], $eventType);
+        requireRiderScanOwnership($db, $bottle['bottleId'], $eventType, $accId);
         $action = ['LOAD_SCAN' => 'LOAD', 'UNLOAD_SCAN' => 'RETURN', 'DELIVERY_SCAN' => 'DELIVERY'][$eventType] ?? null;
         // Unhealthy bottles still use the existing recovery dialog first.
         if ($action !== null && $bottle['condition'] === 'HEALTHY') {
             requireCycleRider($db, $accId);
             $bottle['vehicle'] = verifyVehicleBottle($db, $accId, $number, $action, true);
         }
+        // Explain rider ownership conflicts before classifying a repeat scan.
+        $bottle['transition'] = scanTransition($db, $bottle['bottleId'], $eventType);
     }
     echo json_encode(['success' => true, 'data' => $bottle]);
 } catch (Throwable $e) {

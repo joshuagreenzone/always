@@ -5,11 +5,12 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:intl/intl.dart';
 
 import '../../models/account.dart';
+
+import '../../services/bottle_service.dart';
+import '../../widgets/common/unregistered_qr_dialog.dart';
 import '../../services/vehicle_bottle_service.dart';
 import '../../services/scan_transition_service.dart';
 import '../../services/scan_lookup_service.dart';
-import '../../widgets/common/unregistered_qr_dialog.dart';
-import '../../models/qr_registration.dart';
 import '../../services/bottle_condition_service.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/common/bottle_condition_dialog.dart';
@@ -25,6 +26,7 @@ class VehicleScanScreen extends StatefulWidget {
   final BottleConditionService? conditionService;
   final ScanTransitionService? transitionService;
   final ScanLookupService? lookupService;
+  final BottleService? bottleService;
   const VehicleScanScreen({
     super.key,
     required this.account,
@@ -33,6 +35,7 @@ class VehicleScanScreen extends StatefulWidget {
     this.conditionService,
     this.transitionService,
     this.lookupService,
+    this.bottleService,
   });
 
   @override
@@ -43,6 +46,8 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
   final _scanner = createBottleScannerController(autoStart: false);
   final List<String> _pending = [];
   final Map<String, Map<String, dynamic>> _jumpDetails = {};
+  final Set<String> _unregistered = {};
+  final Set<String> _unregisteredStatus = {};
   late final _service = widget.service ?? VehicleBottleService();
   late final _lookup = widget.lookupService ?? ScanLookupService();
   List<Map<String, dynamic>> _inventory = [];
@@ -270,9 +275,7 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
       }
       final lookup =
           widget.conditionService == null && widget.transitionService == null
-          ? await lookupBottleForScan(
-              context,
-              _lookup,
+          ? await _lookup.get(
               widget.account.accId,
               number,
               widget.returning ? 'UNLOAD_SCAN' : 'LOAD_SCAN',
@@ -296,16 +299,24 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
           lookup?.vehicle ??
           await _service.verify(widget.account.accId, number, _action);
       if (!mounted) return;
-      final transition = await checkScanJump(
-        context: context,
-        bottleNumber: number,
-        eventType: widget.returning ? 'UNLOAD_SCAN' : 'LOAD_SCAN',
-        service: widget.transitionService,
-        initialTransition: lookup?.transition,
-      );
+      final deferDetails = lookup?.isNewUnregistered == true;
+      final transition = deferDetails
+          ? lookup!.transition
+          : await checkScanJump(
+              context: context,
+              bottleNumber: number,
+              eventType: widget.returning ? 'UNLOAD_SCAN' : 'LOAD_SCAN',
+              service: widget.transitionService,
+              initialTransition: lookup?.transition,
+            );
       if (!mounted || transition == null) return;
       setState(() {
         _pending.add(bottle['bottleNumber'].toString());
+        if (deferDetails) _unregistered.add(number.toLowerCase());
+        if (lookup?.isUnregistered == true ||
+            lookup?.isNewUnregistered == true) {
+          _unregisteredStatus.add(number.toLowerCase());
+        }
         _jumpDetails[bottle['bottleNumber'].toString().toLowerCase()] =
             transition;
         _error = null;
@@ -331,6 +342,24 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
         await _scanner.stop();
         if (!mounted) return;
         setState(() => _camera = false);
+      }
+      final unknownNumbers = _pending
+          .where((number) => _unregistered.contains(number.toLowerCase()))
+          .toList();
+      if (unknownNumbers.isNotEmpty) {
+        final details = await prepareUnregisteredBatch(
+          context: context,
+          eventType: widget.returning ? 'UNLOAD_SCAN' : 'LOAD_SCAN',
+          bottleService: widget.bottleService,
+          transitions: {
+            for (final number in unknownNumbers)
+              number: _jumpDetails[number.toLowerCase()]!,
+          },
+        );
+        if (!mounted || details == null) return;
+        for (final entry in details.entries) {
+          _jumpDetails[entry.key.toLowerCase()] = entry.value;
+        }
       }
       final confirmed = await showDialog<bool>(
         context: context,
@@ -372,6 +401,8 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
           '${_bottles(count)} ${widget.returning ? 'returned to the station' : 'loaded for delivery'}. Saved successfully.${result['batchCode'] == null ? '' : ' Trip ${result['batchCode']} (${result['carriedCount']} carried over).'}';
       setState(() {
         _pending.clear();
+        _unregistered.clear();
+        _unregisteredStatus.clear();
         _jumpDetails.clear();
         _error = null;
         _success = message;
@@ -812,79 +843,114 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
                   ..._pending.map(
                     (number) => Padding(
                       padding: const EdgeInsets.only(bottom: 10),
-                      child: _panel([
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE3F4FA),
-                                borderRadius: BorderRadius.circular(12),
+                      child: RiderScanCard(
+                        color:
+                            _unregisteredStatus.contains(number.toLowerCase())
+                            ? Colors.orange.shade50
+                            : null,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color:
+                                      _unregisteredStatus.contains(
+                                        number.toLowerCase(),
+                                      )
+                                      ? Colors.orange.shade100
+                                      : const Color(0xFFE3F4FA),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Icon(
+                                  Icons.water_drop_outlined,
+                                  color:
+                                      _unregisteredStatus.contains(
+                                        number.toLowerCase(),
+                                      )
+                                      ? Colors.orange.shade900
+                                      : const Color(0xFF087DA9),
+                                  size: 22,
+                                ),
                               ),
-                              child: const Icon(
-                                Icons.water_drop_outlined,
-                                color: Color(0xFF087DA9),
-                                size: 22,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    number,
-                                    style: TextStyle(
-                                      color: isUnregisteredQr(number)
-                                          ? Colors.orange.shade900
-                                          : null,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    widget.returning
-                                        ? 'Ready to return'
-                                        : _carried.contains(
-                                            number.toLowerCase(),
-                                          )
-                                        ? 'Carried over from previous batch'
-                                        : 'Ready to load',
-                                    style: TextStyle(
-                                      color: Color(0xFF64748B),
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  if (isUnregisteredQr(number))
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
                                     Text(
-                                      'Unregistered QR',
+                                      number,
                                       style: TextStyle(
-                                        color: Colors.orange.shade900,
+                                        color:
+                                            _unregisteredStatus.contains(
+                                              number.toLowerCase(),
+                                            )
+                                            ? Colors.orange.shade900
+                                            : null,
+                                        fontWeight: FontWeight.w700,
                                       ),
                                     ),
-                                ],
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      widget.returning
+                                          ? 'Ready to return'
+                                          : _carried.contains(
+                                              number.toLowerCase(),
+                                            )
+                                          ? 'Carried over from previous batch'
+                                          : 'Ready to load',
+                                      style: TextStyle(
+                                        color: Color(0xFF64748B),
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    Text(
+                                      _unregisteredStatus.contains(
+                                            number.toLowerCase(),
+                                          )
+                                          ? 'Unregistered bottle'
+                                          : 'Registered bottle',
+                                      style: TextStyle(
+                                        color:
+                                            _unregisteredStatus.contains(
+                                              number.toLowerCase(),
+                                            )
+                                            ? Colors.orange.shade900
+                                            : Colors.green.shade800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            TextButton(
-                              style: TextButton.styleFrom(
-                                foregroundColor: const Color(0xFFA76012),
-                                backgroundColor: const Color(0xFFFFF1DB),
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: const Color(0xFFA76012),
+                                  backgroundColor: const Color(0xFFFFF1DB),
+                                ),
+                                onPressed:
+                                    _busy ||
+                                        _carried.contains(number.toLowerCase())
+                                    ? null
+                                    : () => setState(() {
+                                        _pending.remove(number);
+                                        _unregistered.remove(
+                                          number.toLowerCase(),
+                                        );
+                                        _unregisteredStatus.remove(
+                                          number.toLowerCase(),
+                                        );
+                                        _jumpDetails.remove(
+                                          number.toLowerCase(),
+                                        );
+                                        _success = null;
+                                        _error = null;
+                                      }),
+                                child: const Text('Remove'),
                               ),
-                              onPressed:
-                                  _busy ||
-                                      _carried.contains(number.toLowerCase())
-                                  ? null
-                                  : () => setState(() {
-                                      _pending.remove(number);
-                                      _jumpDetails.remove(number.toLowerCase());
-                                      _success = null;
-                                      _error = null;
-                                    }),
-                              child: const Text('Remove'),
-                            ),
-                          ],
-                        ),
-                      ]),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],

@@ -5,7 +5,8 @@ function checkQr(bool $ok, string $message): void {
 }
 foreach (['A-0000', 'RG-0123', 'SG-9999', 'rg-0001'] as $number) {
     checkQr(!isUnregisteredQr($number), 'Supported QR misclassified: ' . $number);
-    checkQr(unregisteredQrPreview($number) === null, 'Unknown standard QR must still require registration.');
+    checkQr(unregisteredQrPreview($number)['isNewUnregistered'], 'Missing standard QR must be accepted by rider scans.');
+    checkQr(unregisteredQrPreview($number, true)['bottleId'] === 0, 'Refill must preview missing standard bottles without registering them.');
 }
 foreach (['external-123', 'RG-other', 'SG', 'A-12345', 'https://bottle/1'] as $number) {
     checkQr(isUnregisteredQr($number), 'External QR misclassified: ' . $number);
@@ -37,6 +38,42 @@ try {
         } catch (InvalidArgumentException $e) {}
     }
     $db->exec('SAVEPOINT before_qr');
+    // Refill may register an unused standard-format QR at final confirmation.
+    $standard = null;
+    $exists = $db->prepare('SELECT BottleID FROM bottles WHERE BottleNumber = ?');
+    for ($i = 9999; $i >= 0; $i--) {
+        $candidate = sprintf('A-%04d', $i);
+        $exists->execute([$candidate]);
+        if (!$exists->fetchColumn()) { $standard = $candidate; break; }
+    }
+    checkQr($standard !== null, 'An unused standard bottle number is required.');
+    saveUnregisteredQr($db, $standard, $rider, $type, true);
+    $exists->execute([$standard]);
+    $standardId = (int) $exists->fetchColumn();
+    checkQr($standardId > 0, 'Confirmed refill did not register the standard bottle.');
+    $tracked = $db->prepare('SELECT BottleID FROM unregistered_qrs WHERE QrValue = ?');
+    $tracked->execute([$standard]);
+    checkQr((int) $tracked->fetchColumn() === $standardId, 'Missing company code was not tracked separately.');
+    saveUnregisteredQr($db, $standard, $rider, $type, true);
+    $exists->execute([$standard]);
+    checkQr((int) $exists->fetchColumn() === $standardId, 'Repeated registration changed bottle identity.');
+    $db->exec('ROLLBACK TO SAVEPOINT before_qr');
+    $exists->execute([$standard]);
+    checkQr(!$exists->fetchColumn(), 'Failed batch rollback left standard registration behind.');
+    $standardBatch = saveVehicleBatch($db, $rider, 'LOAD', [$standard], [strtolower($standard) => [
+        'jumpReason' => 'Company bottle first encountered at loading',
+        'previousScanEventId' => null, 'bottleTypeId' => $type,
+    ]]);
+    checkQr($standardBatch['count'] === 1, 'Missing company bottle could not be loaded.');
+    $tracked->execute([$standard]);
+    $standardId = (int) $tracked->fetchColumn();
+    checkQr($standardId > 0, 'Loading did not track the missing company bottle.');
+    $unloaded = saveVehicleBatch($db, $rider, 'RETURN', [$standard], [strtolower($standard) => [
+        'jumpReason' => 'Return initially unregistered bottle to station',
+    ]]);
+    checkQr($unloaded['count'] === 1 && getBottleCycle($db, $standardId)['CycleStatus'] === 'RETURNED',
+        'Initially unregistered company bottle could not be unloaded.');
+    $db->exec('ROLLBACK TO SAVEPOINT before_qr');
     $saved = saveVehicleBatch($db, $rider, 'LOAD', [$number], [strtolower($number) => [
         'jumpReason' => 'External bottle entered at loading', 'previousScanEventId' => null,
         'bottleTypeId' => $type,

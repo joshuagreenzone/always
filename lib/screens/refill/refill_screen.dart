@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../services/batch_scan_location.dart';
 import '../../services/scan_lookup_service.dart';
-import '../../widgets/common/unregistered_qr_dialog.dart';
-import '../../models/qr_registration.dart';
+import '../../widgets/common/refill_bottle_types_dialog.dart';
+import '../../models/bottle_type.dart';
+import '../../services/bottle_service.dart';
 import '../../widgets/common/bottle_scanner_view.dart';
 import '../../widgets/common/scan_jump_dialog.dart';
 
@@ -19,20 +20,32 @@ import 'refilled_bottles_screen.dart';
 
 class RefillScreen extends StatefulWidget {
   final Account account;
+  final RefillService? refillService;
+  final ScanLookupService? lookupService;
+  final BatchScanLocation? batchLocation;
+  final BottleService? bottleService;
 
-  const RefillScreen({super.key, required this.account});
+  const RefillScreen({
+    super.key,
+    required this.account,
+    this.refillService,
+    this.lookupService,
+    this.batchLocation,
+    this.bottleService,
+  });
 
   @override
   State<RefillScreen> createState() => _RefillScreenState();
 }
 
 class _RefillScreenState extends State<RefillScreen> {
-  final RefillService _refillService = RefillService();
+  late final RefillService _refillService =
+      widget.refillService ?? RefillService();
   final MobileScannerController _scannerController =
       createBottleScannerController();
 
-  final _batchLocation = BatchScanLocation();
-  final _lookup = ScanLookupService();
+  late final _batchLocation = widget.batchLocation ?? BatchScanLocation();
+  late final _lookup = widget.lookupService ?? ScanLookupService();
   final List<Bottle> _batch = [];
   final Set<String> _batchNumbers = {};
   final Map<String, Map<String, dynamic>> _jumpDetails = {};
@@ -85,13 +98,7 @@ class _RefillScreenState extends State<RefillScreen> {
 
     try {
       final results = await Future.wait<Object>([
-        lookupBottleForScan(
-          context,
-          _lookup,
-          widget.account.accId,
-          number,
-          'REFILL_SCAN',
-        ),
+        _lookup.get(widget.account.accId, number, 'REFILL_SCAN'),
         _batchLocation.get(),
       ]);
       if (!mounted) return;
@@ -111,9 +118,9 @@ class _RefillScreenState extends State<RefillScreen> {
           ? Bottle(
               bottleId: 0,
               bottleNumber: number,
-              bottleTypeId: lookup.transition['bottleTypeId'] as int,
-              bottleType: lookup.transition['bottleType'] as String,
-              price: (lookup.transition['price'] as num).toDouble(),
+              bottleTypeId: 0,
+              bottleType: 'Unregistered bottle',
+              price: 0,
               bottleRegDateTime: DateTime.now(),
             )
           : await _refillService.verifyBottle(number);
@@ -176,16 +183,25 @@ class _RefillScreenState extends State<RefillScreen> {
       _errorMessage = null;
     });
 
+    final unregistered = _batch
+        .where((bottle) => bottle.bottleId == 0)
+        .toList();
     final confirmed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Save Refill Batch?'),
-          content: Text(
-            'You have verified ${_batch.length} bottle(s).\n\n'
-            'Save their refill records and REFILL_SCAN audit '
-            'records now?',
+          title: Text(
+            unregistered.isEmpty
+                ? 'Save Refill Batch?'
+                : 'These bottles are not registered',
+          ),
+          content: SingleChildScrollView(
+            child: Text(
+              unregistered.isEmpty
+                  ? 'You have verified ${_batch.length} bottle(s).\n\nSave their refill records now?'
+                  : '${unregistered.map((bottle) => bottle.bottleNumber).join('\n')}\n\nContinue to choose their bottle types, register them, and save this refill batch?',
+            ),
           ),
           actions: [
             TextButton(
@@ -194,7 +210,7 @@ class _RefillScreenState extends State<RefillScreen> {
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Save Batch'),
+              child: Text(unregistered.isEmpty ? 'Save Batch' : 'Continue'),
             ),
           ],
         );
@@ -220,6 +236,35 @@ class _RefillScreenState extends State<RefillScreen> {
     });
 
     try {
+      if (unregistered.isNotEmpty) {
+        final types = await (widget.bottleService ?? BottleService())
+            .getBottleTypes();
+        if (!mounted) return;
+        final assignments = await showDialog<Map<String, BottleType>>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => RefillBottleTypesDialog(
+            bottleNumbers: unregistered
+                .map((bottle) => bottle.bottleNumber)
+                .toList(),
+            bottleTypes: types,
+          ),
+        );
+        if (!mounted) return;
+        if (assignments == null) {
+          setState(() {
+            _isSaving = false;
+            _isScanning = true;
+          });
+          return;
+        }
+        for (final entry in assignments.entries) {
+          _jumpDetails[entry.key.toLowerCase()] = {
+            ...?_jumpDetails[entry.key.toLowerCase()],
+            'bottleTypeId': entry.value.bottleTypeId,
+          };
+        }
+      }
       final position = await _batchLocation.get();
 
       final result = await _refillService.createRefillBatch(
@@ -659,7 +704,7 @@ class _RefillScreenState extends State<RefillScreen> {
                     (bottle) => Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: RiderScanCard(
-                        color: isUnregisteredQr(bottle.bottleNumber)
+                        color: bottle.bottleId == 0
                             ? Colors.orange.shade50
                             : null,
                         children: [
@@ -685,10 +730,7 @@ class _RefillScreenState extends State<RefillScreen> {
                                     Text(
                                       bottle.bottleNumber,
                                       style: TextStyle(
-                                        color:
-                                            isUnregisteredQr(
-                                              bottle.bottleNumber,
-                                            )
+                                        color: bottle.bottleId == 0
                                             ? Colors.orange.shade900
                                             : null,
                                         fontWeight: FontWeight.w700,
@@ -697,8 +739,8 @@ class _RefillScreenState extends State<RefillScreen> {
                                     const SizedBox(height: 3),
                                     Text(
                                       bottle.bottleTypeId == 0
-                                          ? 'Unregistered QR'
-                                          : '${isUnregisteredQr(bottle.bottleNumber) ? 'Unregistered QR · ' : ''}${bottle.bottleType} · ₱${bottle.price.toStringAsFixed(2)}',
+                                          ? 'Not registered · Will register when saved'
+                                          : '${bottle.bottleType} · ₱${bottle.price.toStringAsFixed(2)}',
                                       style: const TextStyle(
                                         color: Color(0xFF64748B),
                                         fontSize: 12,

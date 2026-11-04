@@ -11,21 +11,82 @@ import 'package:syawla/screens/rider/delivery_confirmation_screen.dart';
 import 'package:syawla/services/batch_scan_location.dart';
 import 'package:syawla/services/scan_lookup_service.dart';
 import 'package:syawla/services/vehicle_bottle_service.dart';
+import 'package:syawla/services/bottle_service.dart';
+import 'package:syawla/models/bottle_type.dart';
 import 'package:syawla/widgets/common/bottle_scanner_view.dart';
 
 import 'batch_scan_location_test.dart' as gps;
+import 'pickup_scan_first_test.dart' as pickup;
 
 class Lookup extends ScanLookupService {
+  final bool unknown;
+  final bool jump;
+  Lookup({this.unknown = false, this.jump = false});
   final numbers = <String>[];
   @override
   Future<ScanLookup> get(int accId, String number, String eventType) async {
     numbers.add(number);
     return ScanLookup(
       BottleCondition(bottleNumber: number, condition: 'HEALTHY'),
-      {'isCycleJump': false, 'previousScanEventId': 7},
+      {
+        'isCycleJump': unknown || jump,
+        'previousScanEventId': unknown ? null : 7,
+        'expectedPreviousEventType': eventType == 'PICKUP_SCAN'
+            ? 'DELIVERY_SCAN'
+            : 'LOAD_SCAN',
+      },
       vehicle: {'bottleNumber': number},
+      isNewUnregistered: unknown,
     );
   }
+}
+
+class Types extends BottleService {
+  @override
+  Future<List<BottleType>> getBottleTypes() async => [
+    BottleType(bottleTypeId: 2, bottleType: 'Slim', price: 35),
+  ];
+}
+
+class UnassignedRider extends pickup.PickupService {
+  List<Map<String, dynamic>>? saved;
+  @override
+  Future<Map<String, dynamic>> completePickup({
+    required int accId,
+    required int orderId,
+    required int deliveryId,
+    required List<Map<String, dynamic>> bottles,
+  }) async {
+    expect(orderId, 0);
+    expect(deliveryId, 0);
+    saved = bottles;
+    return {'unassignedPickup': true, 'pickedUpCount': bottles.length};
+  }
+}
+
+Future<void> prepareBatch(WidgetTester tester) async {
+  expect(find.text('Assign bottle types'), findsOneWidget);
+  await tester.tap(find.widgetWithText(ChoiceChip, 'Slim'));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text('Select all'));
+  await tester.tap(find.text('Select all'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Continue to skip-scan reason'));
+  await tester.pumpAndSettle();
+  expect(find.text('Choose bottle ownership'), findsOneWidget);
+  await tester.tap(find.text('All Customer'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Continue to skip-scan reason'));
+  await tester.pumpAndSettle();
+  expect(find.text('A step was skipped'), findsOneWidget);
+  await tester.enterText(
+    find.byType(TextField),
+    'One reason for the whole batch',
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Continue'));
+  await tester.pumpAndSettle();
+  expect(find.text('A step was skipped'), findsNothing);
 }
 
 class Vehicle extends VehicleBottleService {
@@ -39,123 +100,217 @@ class Vehicle extends VehicleBottleService {
 }
 
 void main() {
-  testWidgets('pickup reuses one GPS fix and still checks every bottle', (
-    tester,
-  ) async {
-    var fixes = 0;
-    final lookup = Lookup();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: PickupScanScreen(
-          account: Account(
-            accId: 3,
-            accName: 'Rider',
-            accEmail: '',
-            accUsername: 'rider',
-            accType: 'RIDER',
-          ),
-          order: PickupOrder(
-            deliveryId: 1,
-            orderId: 1,
-            accId: 3,
-            customerId: 1,
-            customerName: 'Customer',
-            bottleTypes: const [],
-            quantity: 2,
-            deliveredBottleCount: 2,
-            pickedUpBottleCount: 0,
-            remainingBottleCount: 2,
-            deliveryDateTime: DateTime(2026),
-            deliveryStatus: 'DELIVERED',
-          ),
-          lookupService: lookup,
-          batchLocation: BatchScanLocation(
-            locate: () async {
-              fixes++;
-              return gps.position(14);
-            },
+  testWidgets(
+    'unregistered pickup bypasses order lookup and saves owner and shared reason',
+    (tester) async {
+      final service = UnassignedRider();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PickupScanScreen(
+            account: Account(
+              accId: 3,
+              accName: 'Rider',
+              accEmail: '',
+              accUsername: 'rider',
+              accType: 'RIDER',
+            ),
+            riderService: service,
+            lookupService: Lookup(unknown: true),
+            bottleService: Types(),
+            batchLocation: BatchScanLocation(
+              locate: () async => gps.position(14),
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    for (final number in ['A', 'B']) {
-      final scanner = tester.widget<BottleScannerView>(
-        find.byType(BottleScannerView),
       );
-      await scanner.onDetect(
-        BarcodeCapture(
-          barcodes: [Barcode(rawValue: number, format: BarcodeFormat.qrCode)],
+      await tester.pumpAndSettle();
+      await pickup.enter(tester, 'RG-9998');
+      await pickup.enter(tester, 'RG-9999');
+      expect(service.lookups, 0);
+      expect(find.text('Assign bottle types'), findsNothing);
+      await tester.tap(find.text('Confirm pickup'));
+      await tester.pumpAndSettle();
+      await prepareBatch(tester);
+      expect(
+        find.textContaining('without an order assignment'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(service.saved, hasLength(2));
+      expect(service.saved!.map((b) => b['bottleOwner']), [
+        'CUSTOMER',
+        'CUSTOMER',
+      ]);
+      expect(service.saved!.map((b) => b['jumpReason']), [
+        'One reason for the whole batch',
+        'One reason for the whole batch',
+      ]);
+      expect(find.text('Pickup Completed'), findsOneWidget);
+    },
+  );
+  for (final unknown in [false, true]) {
+    testWidgets('pickup batch GPS and deferred details; unknown=$unknown', (
+      tester,
+    ) async {
+      var fixes = 0;
+      final lookup = Lookup(unknown: unknown);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PickupScanScreen(
+            account: Account(
+              accId: 3,
+              accName: 'Rider',
+              accEmail: '',
+              accUsername: 'rider',
+              accType: 'RIDER',
+            ),
+            riderService: pickup.PickupService(),
+            bottleService: Types(),
+            order: PickupOrder(
+              deliveryId: 42,
+              orderId: 42,
+              accId: 3,
+              customerId: 1,
+              customerName: 'Customer',
+              bottleTypes: const [],
+              quantity: 2,
+              deliveredBottleCount: 2,
+              pickedUpBottleCount: 0,
+              remainingBottleCount: 2,
+              deliveryDateTime: DateTime(2026),
+              deliveryStatus: 'DELIVERED',
+            ),
+            lookupService: lookup,
+            batchLocation: BatchScanLocation(
+              locate: () async {
+                fixes++;
+                return gps.position(14);
+              },
+            ),
+          ),
         ),
       );
-      await tester.pump();
-    }
-    expect(fixes, 1);
-    expect(lookup.numbers, ['A', 'B']);
-    expect(find.text('Confirm Pickup (2)'), findsOneWidget);
-  });
+      await tester.pumpAndSettle();
+      for (final number in ['A', 'B']) {
+        await pickup.enter(tester, number);
+      }
+      expect(fixes, 1);
+      expect(lookup.numbers, ['A', 'B']);
+      expect(find.text('Confirm pickup'), findsOneWidget);
+      expect(find.text('Assign bottle types'), findsNothing);
+      expect(find.text('A step was skipped'), findsNothing);
+      if (unknown) {
+        await tester.tap(find.text('Confirm pickup'));
+        await tester.pumpAndSettle();
+        await prepareBatch(tester);
+        expect(find.text('Confirm Pickup'), findsOneWidget);
+      }
+    });
+  }
 
-  testWidgets('delivery batch shares first GPS coordinates across bottles', (
-    tester,
-  ) async {
-    var fixes = 0;
-    final lookup = Lookup();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: DeliveryScanScreen(
-          account: Account(
-            accId: 3,
-            accName: 'Rider',
-            accEmail: '',
-            accUsername: 'rider',
-            accType: 'RIDER',
-          ),
-          order: OrderDetails(
-            orderId: 1,
-            customerId: 1,
-            customerName: 'Customer',
-            items: const [],
-            totalQuantity: 2,
-            totalAmount: 30,
-            orderDateTime: DateTime(2026),
-            orderStatus: 'ASSIGNED',
-            paymentStatus: 'UNPAID',
-            deliveryId: 1,
-            deliveryDateTime: DateTime(2026),
-            deliveryStatus: 'ASSIGNED',
-          ),
-          lookupService: lookup,
-          vehicleService: Vehicle(),
-          batchLocation: BatchScanLocation(
-            locate: () async {
-              fixes++;
-              return gps.position(14);
-            },
+  for (final unknown in [false, true]) {
+    testWidgets('delivery batch GPS and deferred details; unknown=$unknown', (
+      tester,
+    ) async {
+      var fixes = 0;
+      final lookup = Lookup(unknown: unknown, jump: !unknown);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DeliveryScanScreen(
+            account: Account(
+              accId: 3,
+              accName: 'Rider',
+              accEmail: '',
+              accUsername: 'rider',
+              accType: 'RIDER',
+            ),
+            order: OrderDetails(
+              orderId: 1,
+              customerId: 1,
+              customerName: 'Customer',
+              items: const [],
+              totalQuantity: 2,
+              totalAmount: 30,
+              orderDateTime: DateTime(2026),
+              orderStatus: 'ASSIGNED',
+              paymentStatus: 'UNPAID',
+              deliveryId: 1,
+              deliveryDateTime: DateTime(2026),
+              deliveryStatus: 'ASSIGNED',
+            ),
+            lookupService: lookup,
+            bottleService: Types(),
+            vehicleService: Vehicle(),
+            batchLocation: BatchScanLocation(
+              locate: () async {
+                fixes++;
+                return gps.position(14);
+              },
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    for (final number in ['A', 'B']) {
-      final scanner = tester.widget<BottleScannerView>(
-        find.byType(BottleScannerView),
       );
-      await scanner.onDetect(
-        BarcodeCapture(
-          barcodes: [Barcode(rawValue: number, format: BarcodeFormat.qrCode)],
-        ),
+      await tester.pumpAndSettle();
+      for (final number in ['A', 'B']) {
+        final scanner = tester.widget<BottleScannerView>(
+          find.byType(BottleScannerView),
+        );
+        final processing = scanner.onDetect(
+          BarcodeCapture(
+            barcodes: [Barcode(rawValue: number, format: BarcodeFormat.qrCode)],
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Choose bottle type'), findsNothing);
+        if (!unknown) {
+          expect(find.text('A step was skipped'), findsOneWidget);
+          await tester.enterText(find.byType(TextField), 'Reason for $number');
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Continue'));
+          await tester.pumpAndSettle();
+        } else {
+          expect(find.text('A step was skipped'), findsNothing);
+          expect(find.text('Assign bottle types'), findsNothing);
+        }
+        await processing;
+      }
+      expect(fixes, 1);
+      expect(lookup.numbers, ['A', 'B']);
+      await tester.tap(find.text('Confirm Delivery (2)'));
+      await tester.pumpAndSettle();
+      if (unknown) await prepareBatch(tester);
+      final confirmation = tester.widget<DeliveryConfirmationScreen>(
+        find.byType(DeliveryConfirmationScreen),
       );
-      await tester.pump();
-    }
-    expect(fixes, 1);
-    expect(lookup.numbers, ['A', 'B']);
-    await tester.tap(find.text('Confirm Delivery (2)'));
-    await tester.pumpAndSettle();
-    final confirmation = tester.widget<DeliveryConfirmationScreen>(
-      find.byType(DeliveryConfirmationScreen),
-    );
-    expect(confirmation.scannedBottles.map((b) => b['latitude']), [14, 14]);
-    expect(confirmation.scannedBottles.map((b) => b['longitude']), [121, 121]);
-    expect(confirmation.scannedBottles.map((b) => b['accuracy']), [5, 5]);
-  });
+      expect(confirmation.scannedBottles.map((b) => b['latitude']), [14, 14]);
+      expect(confirmation.scannedBottles.map((b) => b['longitude']), [
+        121,
+        121,
+      ]);
+      expect(confirmation.scannedBottles.map((b) => b['accuracy']), [5, 5]);
+      if (unknown) {
+        expect(confirmation.scannedBottles.map((b) => b['bottleOwner']), [
+          'CUSTOMER',
+          'CUSTOMER',
+        ]);
+      }
+      if (!unknown) {
+        expect(confirmation.scannedBottles.map((b) => b['jumpReason']), [
+          'Reason for A',
+          'Reason for B',
+        ]);
+      }
+      if (unknown) {
+        expect(confirmation.scannedBottles.map((b) => b['bottleTypeId']), [
+          2,
+          2,
+        ]);
+        expect(confirmation.scannedBottles.map((b) => b['jumpReason']), [
+          'One reason for the whole batch',
+          'One reason for the whole batch',
+        ]);
+      }
+    });
+  }
 }

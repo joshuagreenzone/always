@@ -317,3 +317,90 @@ Date: 2026-10-24
 - Updated scanner hints and both registration APIs, including the active API.
 - Eleven Flutter tests, PHP checks, and static analysis passed. This supersedes
   the earlier requirement that every QR match the selected type's prefix.
+
+Task Completed: Login Session Recovery and Connection Diagnostics
+Date: 2026-10-29
+
+- Save the login token and account in secure storage and restore the session
+  when Android recreates the app after switching applications.
+- Restore the account's role-based home screen on startup. Both logout actions
+  remove the saved session; damaged saved sessions are discarded.
+- Added a retry screen for session-storage failures and disabled Android backup
+  to avoid restoring encrypted session data without its device key.
+- Replaced generic login connection errors with specific timeout, certificate,
+  HTTP response, and unreachable-host messages.
+- Verified the hosted login endpoint responds with JSON and passes HTTPS
+  verification from the development computer.
+
+Validation:
+- Session recovery, token reuse, logout, corrupt-session handling, and login
+  error-message tests passed; Flutter analysis found no issues.
+- Phone-specific hosted connection behavior remains unverified; ADB reported
+  the phone offline during diagnosis. No production configuration was changed.
+
+Task Completed: Local Admin HTTPS and Mobile API Connectivity
+Date: 2026-10-29
+
+- Diagnosed localhost-only PHP binding, API port differences, and redirects
+  from the phone-accessible API to the local always-system.dev HTTPS hostname.
+- Restored https://always-system.dev:8443/ as the local admin base URL, with
+  forced HTTPS and secure session cookies for the admin site.
+- Scoped HTTP URL and cookie overrides to CodeIgniter's development bootstrap
+  under PHP's built-in server on port 8081. The phone uses
+  http://192.168.1.76:8081/mobile/ while the admin retains its HTTPS address.
+- Corrected the local HTTP cookie mismatch that caused admin login CSRF 403s;
+  retained CSRF protection rather than exempting the admin login endpoint.
+- Changes apply to C:/laragon/www/always-system; the hosted server is unchanged.
+
+Validation:
+- PHP syntax checks passed. Local mobile login returned the expected JSON
+  validation response. Admin login page returned HTTP 200 with a secure session
+  cookie and an HTTPS form target. A local HTTP login form submission passed
+  CSRF validation and returned the expected redirect before restoring admin HTTPS.
+
+Task Completed: Unregistered Bottle Refill and Batch Type Assignment
+Date: 2026-10-29
+
+- Refill scans accept unknown QR values into the pending batch without creating
+  bottle records or interrupting each scan with a bottle-type prompt.
+- Highlight genuinely unregistered bottles in orange using the lookup result,
+  rather than classifying registration solely from QR format.
+- Review and save refill lists unregistered bottles and asks for confirmation.
+- Choose a bottle type first, then tick the unregistered bottles matching it.
+  Switch types to assign other groups while preserving existing selections.
+- Added Select all for the chosen type and Clear selection. Select all assigns
+  every unregistered bottle in the list to the currently chosen bottle type.
+- Disable Register and save refill until every unregistered bottle has a type.
+- Save bottle registration and refill records in the same database transaction.
+  Cancelling creates no records; failed saves retain the pending scan batch.
+- Extended refill previews and confirmed registration to missing standard-format
+  QRs such as A-9999, while preserving other workflows' existing preview rules.
+- Updated the three corresponding files in the active local CodeIgniter API
+  under app/syawla_mobile_api after diagnosing its outdated lookup copy.
+- Redesigned type assignment with the app's blue header, numbered steps, larger
+  type choices, progress indicator, blue selected rows, amber unassigned rows,
+  and fixed save controls above Back to scanning.
+- Added a compact header for smaller phones, support for larger text, and
+  two-line QR values with a long-press tooltip for the complete value.
+
+Validation:
+- Latest seven targeted Flutter tests passed, covering Select all and clearing,
+  mixed-type assignment and reassignment, small-screen layout with larger text,
+  registration confirmation, cancellation, and failed-save batch retention.
+- Flutter analysis found no issues; PHP syntax checks passed for changed APIs.
+- QR registration, duplicate prevention, rollback, bottle-condition, and bottle
+  cycle database checks passed; test fixtures were rolled back.
+- Verified the active local refill lookup previews an unknown standard QR
+  without inserting a bottle. Visually inspected a phone-size dialog preview.
+- Hosted API deployment has not been performed. Production needs the updated
+  get_bottle_condition.php, create_refill.php, and services/unregistered_qr.php,
+  plus a rebuilt Flutter app. Camera/GPS and complete phone flows need device QA.
+
+Review Completed: Cancelled Orders in Assigned Deliveries
+Date: 2026-10-29
+
+- Confirmed the assigned-orders API filters DeliveryStatus = ASSIGNED but
+  excludes only OrderStatus = INCOMPLETE. The Flutter screen shows the API list.
+- A cancelled order can therefore remain visible if its delivery is still
+  ASSIGNED. This was a code review finding; no cancellation filter was changed
+  and actual cancelled orders were not checked in the running database.

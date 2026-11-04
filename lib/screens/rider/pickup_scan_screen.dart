@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../services/batch_scan_location.dart';
 import '../../services/scan_lookup_service.dart';
+import '../../services/bottle_service.dart';
 import '../../widgets/common/unregistered_qr_dialog.dart';
 import '../../widgets/common/bottle_scanner_view.dart';
 import '../../widgets/common/rider_scan_card.dart';
@@ -26,9 +27,11 @@ class _PendingPickupBottle {
   final double latitude;
   final double longitude;
   final double accuracy;
-  final String? jumpReason;
+  String? jumpReason;
   final int? previousScanEventId;
-  final int? bottleTypeId;
+  int? bottleTypeId;
+  String? bottleOwner;
+  final ScanLookup? lookup;
 
   _PendingPickupBottle({
     required this.bottleNumber,
@@ -38,6 +41,7 @@ class _PendingPickupBottle {
     this.jumpReason,
     this.previousScanEventId,
     this.bottleTypeId,
+    this.lookup,
   });
 }
 
@@ -47,6 +51,7 @@ class PickupScanScreen extends StatefulWidget {
   final RiderService? riderService;
   final ScanLookupService? lookupService;
   final BatchScanLocation? batchLocation;
+  final BottleService? bottleService;
 
   const PickupScanScreen({
     super.key,
@@ -55,6 +60,7 @@ class PickupScanScreen extends StatefulWidget {
     this.riderService,
     this.lookupService,
     this.batchLocation,
+    this.bottleService,
   });
 
   @override
@@ -450,7 +456,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
     double? balance;
     try {
       final order = await _riderService.getOrderDetails(
-        orderId: _order!.orderId,
+        orderId: _order?.orderId ?? 0,
         accId: widget.account.accId,
       );
       final amount = order.outstandingAmount;
@@ -466,7 +472,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
   }
 
   int get _remainingBottleCount {
-    if (_order == null) return 1;
+    if (_order == null) return 200 - _scannedBottles.length;
     final remaining =
         _order!.deliveredBottleCount -
         _alreadyPickedUpCount -
@@ -507,28 +513,32 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
       _scanMessage = null;
     });
     try {
-      final matched = await _riderService.getPickupOrderForBottle(
-        widget.account.accId,
-        bottleNumber,
-      );
-      if (!mounted) return;
-      if (_order != null && matched.deliveryId != _order!.deliveryId) {
-        throw Exception(
-          'This bottle belongs to Order #${matched.orderId}. Confirm or clear the current batch before changing orders.',
-        );
-      }
       final results = await Future.wait<Object>([
-        lookupBottleForScan(
-          context,
-          _lookup,
-          widget.account.accId,
-          bottleNumber,
-          'PICKUP_SCAN',
-        ),
+        _lookup.get(widget.account.accId, bottleNumber, 'PICKUP_SCAN'),
         _batchLocation.get(),
       ]);
       if (!mounted) return;
       final lookup = results.first as ScanLookup;
+      PickupOrder? matched;
+      if (!(lookup.isNewUnregistered && _order == null)) {
+        if (_order == null && _scannedBottles.isNotEmpty) {
+          throw Exception(
+            'Finish this unregistered pickup batch before scanning bottles from an assigned order.',
+          );
+        }
+        matched = await _riderService.getPickupOrderForBottle(
+          widget.account.accId,
+          bottleNumber,
+          expectedOrderId: _order?.orderId,
+          expectedDeliveryId: _order?.deliveryId,
+        );
+        if (!mounted) return;
+        if (_order != null && matched.deliveryId != _order!.deliveryId) {
+          throw Exception(
+            'Bottle $bottleNumber does not belong to Order #${_order!.orderId}. It belongs to Order #${matched.orderId}.',
+          );
+        }
+      }
       final ready = await checkBottleConditionForScan(
         context: context,
         accId: widget.account.accId,
@@ -545,12 +555,14 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
         return;
       }
 
-      final transition = await checkScanJump(
-        context: context,
-        bottleNumber: bottleNumber,
-        eventType: 'PICKUP_SCAN',
-        initialTransition: lookup.transition,
-      );
+      final transition = lookup.isNewUnregistered
+          ? lookup.transition
+          : await checkScanJump(
+              context: context,
+              bottleNumber: bottleNumber,
+              eventType: 'PICKUP_SCAN',
+              initialTransition: lookup.transition,
+            );
       if (!mounted || transition == null) return;
 
       final position = await _batchLocation.get();
@@ -558,7 +570,9 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
       final firstScan = _order == null;
       setState(() {
         _order = matched;
-        if (firstScan) _alreadyPickedUpCount = matched.pickedUpBottleCount;
+        if (firstScan && matched != null) {
+          _alreadyPickedUpCount = matched.pickedUpBottleCount;
+        }
         _scannedBottles.add(
           _PendingPickupBottle(
             bottleNumber: bottleNumber,
@@ -568,12 +582,13 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
             jumpReason: transition['jumpReason']?.toString(),
             previousScanEventId: transition['previousScanEventId'] as int?,
             bottleTypeId: transition['bottleTypeId'] as int?,
+            lookup: lookup,
           ),
         );
         _scanSuccess = true;
         _scanMessage = 'Scanned\n$bottleNumber';
       });
-      if (firstScan) _loadBalance();
+      if (firstScan && matched != null) _loadBalance();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -605,6 +620,39 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
     if (_scannedBottles.isEmpty || _isProcessing) return;
 
     setState(() => _isProcessing = true);
+    try {
+      final details = await prepareUnregisteredBatch(
+        context: context,
+        eventType: 'PICKUP_SCAN',
+        bottleService: widget.bottleService,
+        transitions: {
+          for (final item in _scannedBottles)
+            if (item.lookup?.isNewUnregistered == true)
+              item.bottleNumber: item.lookup!.transition,
+        },
+      );
+      if (!mounted) return;
+      if (details == null) {
+        setState(() => _isProcessing = false);
+        return;
+      }
+      for (final item in _scannedBottles) {
+        final data = details[item.bottleNumber];
+        if (data != null) {
+          item.bottleTypeId = data['bottleTypeId'] as int;
+          item.bottleOwner = data['bottleOwner'] as String?;
+          item.jumpReason = data['jumpReason'] as String?;
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isProcessing = false;
+        _scanSuccess = false;
+        _scanMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+      return;
+    }
     final confirmed = await _showPickupConfirmation();
     if (mounted) setState(() => _isProcessing = false);
 
@@ -621,8 +669,8 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
     try {
       final result = await _riderService.completePickup(
         accId: widget.account.accId,
-        orderId: _order!.orderId,
-        deliveryId: _order!.deliveryId,
+        orderId: _order?.orderId ?? 0,
+        deliveryId: _order?.deliveryId ?? 0,
         bottles: _scannedBottles
             .map(
               (item) => {
@@ -633,6 +681,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
                 'jumpReason': item.jumpReason,
                 'previousScanEventId': item.previousScanEventId,
                 'bottleTypeId': item.bottleTypeId,
+                'bottleOwner': item.bottleOwner,
               },
             )
             .toList(),
@@ -640,6 +689,20 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
 
       if (!mounted) return;
 
+      if (result['unassignedPickup'] == true) {
+        final count = _scannedBottles.length;
+        setState(() {
+          _scannedBottles.clear();
+          _batchLocation.clear();
+          _isProcessing = false;
+        });
+        await _showMessage(
+          'Pickup Completed',
+          '$count unregistered bottles picked up. You can unload them at the station.',
+        );
+        if (mounted) Navigator.pop(context, true);
+        return;
+      }
       final delivered = _toInt(
         result['deliveredCount'],
         fallback: _order!.deliveredBottleCount,
@@ -733,13 +796,13 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
       builder: (_) {
         final count = _scannedBottles.length;
         final afterPickupCount = _currentPickedUpCount;
-        final delivered = _order!.deliveredBottleCount;
+        final delivered = _order?.deliveredBottleCount;
 
         return AlertDialog(
           title: const Text('Confirm Pickup'),
           content: Text(
             'You are about to record $count bottle${count == 1 ? '' : 's'} as picked up.\n\n'
-            'Pickup progress will become $afterPickupCount / $delivered.\n\n'
+            '${delivered == null ? 'These bottles will be recorded without an order assignment.' : 'Pickup progress will become $afterPickupCount / $delivered.'}\n\n'
             'The scanned bottles will be saved to the database.\n\n'
             'Continue?',
           ),
@@ -903,7 +966,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
                           try {
                             await _riderService.createPayment(
                               accId: widget.account.accId,
-                              orderId: _order!.orderId,
+                              orderId: _order?.orderId ?? 0,
                               paymentAmount: amount,
                               paymentType: _paymentType,
                               receiptImage: _receiptImage,
@@ -1324,6 +1387,12 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
                       ],
                       const SizedBox(height: 12),
                       PendingBottleList(
+                        unregisteredBottles: {
+                          for (final item in _scannedBottles)
+                            if (item.lookup?.isUnregistered == true ||
+                                item.lookup?.isNewUnregistered == true)
+                              item.bottleNumber.toLowerCase(),
+                        },
                         title: 'This batch',
                         bottles: _scannedBottles
                             .map((b) => b.bottleNumber)

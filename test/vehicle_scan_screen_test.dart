@@ -6,6 +6,34 @@ import 'package:syawla/services/bottle_condition_service.dart';
 import 'package:syawla/screens/rider/vehicle_scan_screen.dart';
 import 'package:syawla/services/vehicle_bottle_service.dart';
 import 'package:syawla/services/scan_transition_service.dart';
+import 'package:syawla/services/scan_lookup_service.dart';
+import 'package:syawla/services/bottle_service.dart';
+import 'package:syawla/models/bottle_type.dart';
+
+class _UnknownLookup extends ScanLookupService {
+  final bool unknown;
+  _UnknownLookup({this.unknown = true});
+  @override
+  Future<ScanLookup> get(int accId, String number, String eventType) async =>
+      ScanLookup(
+        BottleCondition(bottleNumber: number, condition: 'HEALTHY'),
+        {
+          'isCycleJump': unknown,
+          'previousScanEventId': null,
+          'expectedPreviousEventType': 'REFILL_SCAN',
+        },
+        vehicle: {'bottleNumber': number},
+        isNewUnregistered: unknown,
+      );
+}
+
+class _BottleTypes extends BottleService {
+  @override
+  Future<List<BottleType>> getBottleTypes() async => [
+    BottleType(bottleTypeId: 1, bottleType: 'Round', price: 30),
+    BottleType(bottleTypeId: 2, bottleType: 'Slim', price: 35),
+  ];
+}
 
 class _TransitionService extends ScanTransitionService {
   final bool jump;
@@ -129,7 +157,10 @@ Future<void> _openReturn(
   await tester.pumpAndSettle();
 }
 
-Future<void> _enterBottle(WidgetTester tester) async {
+Future<void> _enterBottle(
+  WidgetTester tester, [
+  String number = 'COLLECTED-2',
+]) async {
   await tester.scrollUntilVisible(
     find.text('Enter Bottle Number'),
     160,
@@ -140,7 +171,7 @@ Future<void> _enterBottle(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text('Enter Bottle Number'));
   await tester.pumpAndSettle();
-  await tester.enterText(find.byType(TextField), 'COLLECTED-2');
+  await tester.enterText(find.byType(TextField), number);
   await tester.tap(find.text('Add Bottle'));
   await tester.pumpAndSettle();
 }
@@ -154,6 +185,158 @@ final _account = Account(
 );
 
 void main() {
+  testWidgets(
+    'registered scan is labelled and proceeds without type selection',
+    (tester) async {
+      final service = _InventoryService();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: VehicleScanScreen(
+            account: _account,
+            returning: false,
+            service: service,
+            lookupService: _UnknownLookup(unknown: false),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _enterBottle(tester);
+      await tester.scrollUntilVisible(
+        find.text('Registered bottle'),
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Registered bottle'), findsOneWidget);
+      expect(find.text('Unregistered bottle'), findsNothing);
+      await tester.ensureVisible(find.text('Review and save loading'));
+      await tester.tap(find.text('Review and save loading'));
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm Vehicle Loading?'), findsOneWidget);
+      expect(find.text('Assign bottle types'), findsNothing);
+      expect(find.text('A step was skipped'), findsNothing);
+      expect(service.saves, 0);
+    },
+  );
+  for (final returning in [false, true]) {
+    for (final cancel in [false, true]) {
+      testWidgets(
+        'unknown vehicle scans defer type and reason; returning=$returning cancel=$cancel',
+        (tester) async {
+          tester.view.physicalSize = const Size(600, 1400);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final service = _InventoryService();
+          await tester.pumpWidget(
+            MaterialApp(
+              home: VehicleScanScreen(
+                account: _account,
+                returning: returning,
+                service: service,
+                lookupService: _UnknownLookup(),
+                bottleService: _BottleTypes(),
+                // Exercise the same batch preparation for unloading.
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await _enterBottle(tester);
+          expect(find.text('Choose bottle type'), findsNothing);
+          expect(find.text('Assign bottle types'), findsNothing);
+          expect(find.text('A step was skipped'), findsNothing);
+          expect(find.text('Unregistered bottle'), findsOneWidget);
+          expect(
+            tester.widget<Text>(find.text('COLLECTED-2')).style!.color,
+            Colors.orange.shade900,
+          );
+          expect(service.saves, 0);
+          await _enterBottle(tester, 'RG-9999');
+          await tester.ensureVisible(
+            find.text(
+              returning ? 'Review and save return' : 'Review and save loading',
+            ),
+          );
+          await tester.tap(
+            find.text(
+              returning ? 'Review and save return' : 'Review and save loading',
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Assign bottle types'), findsOneWidget);
+          expect(
+            find.text(
+              returning
+                  ? 'Confirm Station Return?'
+                  : 'Confirm Vehicle Loading?',
+            ),
+            findsNothing,
+          );
+          expect(find.text('A step was skipped'), findsNothing);
+          await tester.tap(find.widgetWithText(ChoiceChip, 'Slim'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Select all'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Continue to skip-scan reason'));
+          await tester.pumpAndSettle();
+          expect(find.text('Choose bottle ownership'), findsOneWidget);
+          await tester.tap(find.text('All Customer'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Continue to skip-scan reason'));
+          await tester.pumpAndSettle();
+          expect(find.text('A step was skipped'), findsOneWidget);
+          expect(service.saves, 0);
+          if (cancel) {
+            await tester.tap(find.text('Cancel scan'));
+            await tester.pumpAndSettle();
+            expect(service.saves, 0);
+            expect(find.textContaining('COLLECTED-2'), findsWidgets);
+          } else {
+            await tester.enterText(
+              find.byType(TextField),
+              'Refill scan was missed',
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Continue'));
+            await tester.pumpAndSettle();
+            expect(
+              find.text(
+                returning
+                    ? 'Confirm Station Return?'
+                    : 'Confirm Vehicle Loading?',
+              ),
+              findsOneWidget,
+            );
+            expect(service.saves, 0);
+            await tester.tap(find.text('Confirm'));
+            await tester.pumpAndSettle();
+            expect(service.saves, 1);
+            expect(
+              service.savedJumpDetails!['collected-2']!['bottleTypeId'],
+              2,
+            );
+            expect(service.savedJumpDetails!['rg-9999']!['bottleTypeId'], 2);
+            expect(
+              service.savedJumpDetails!['rg-9999']!['bottleOwner'],
+              'CUSTOMER',
+            );
+            expect(
+              service.savedJumpDetails!['collected-2']!['bottleOwner'],
+              'CUSTOMER',
+            );
+            expect(
+              service.savedJumpDetails!['rg-9999']!['jumpReason'],
+              'Refill scan was missed',
+            );
+            expect(
+              service.savedJumpDetails!['collected-2']!['jumpReason'],
+              'Refill scan was missed',
+            );
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
   for (final confirm in [false, true]) {
     testWidgets(
       'Carry-over ${confirm ? 'confirmation retains bottles and permits carry-only save' : 'cancel blocks a new scan'}',

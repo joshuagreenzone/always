@@ -111,12 +111,13 @@ function verifyVehicleBottle(PDO $db, int $accId, string $number, string $action
     }
     if (!$bottle) throw new OutOfBoundsException('Bottle not found.');
     $id = $bottle['bottleId'];
+    requireRiderScanOwnership($db, $id, ['LOAD' => 'LOAD_SCAN', 'RETURN' => 'UNLOAD_SCAN', 'DELIVERY' => 'DELIVERY_SCAN'][$action], $accId);
     if ($action === 'DELIVERY') {
         if ($allowCycleJump) {
             requireBottleReadyForDelivery($db, $id);
             $cycle = getBottleCycle($db, $id);
             if ($cycle && $cycle['CycleStatus'] === 'LOADED' && (int) $cycle['AccID'] !== $accId) {
-                throw new BottleConditionConflict('This bottle was loaded by another rider.');
+                throw new BottleConditionConflict("This bottle is already loaded in another rider's vehicle.");
             }
         }
         else requireLoadedBottle($db, $id, $accId);
@@ -125,14 +126,11 @@ function verifyVehicleBottle(PDO $db, int $accId, string $number, string $action
     requireHealthyBottle($db, $id, $action === 'RETURN');
     $cycle = getBottleCycle($db, $id);
     if ($allowCycleJump) {
-        if ($action === 'LOAD' && $cycle && $cycle['CycleStatus'] === 'LOADED' && (int) $cycle['AccID'] !== $accId) {
-            throw new BottleConditionConflict('This bottle is loaded by another rider.');
-        }
         if ($action === 'RETURN' && $cycle && $cycle['CycleStatus'] === 'COLLECTED') {
             if ((int) $cycle['AccID'] !== $accId) {
                 throw new BottleConditionConflict("Bottle {$number} was picked up by another rider. That rider must confirm its return to the station.");
             }
-            if (empty($cycle['DPTID'])) {
+            if (empty($cycle['DPTID']) && !isUnassignedPickup($db, $id, $accId)) {
                 throw new BottleConditionConflict("Bottle {$number} has no matching pickup record.");
             }
         }
@@ -220,7 +218,7 @@ function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, a
     $verified = [];
     $eventType = $action === 'LOAD' ? 'LOAD_SCAN' : 'UNLOAD_SCAN';
     foreach ($normalized as $number) {
-        saveUnregisteredQr($db, $number, $accId, (int) ($jumpDetails[strtolower($number)]['bottleTypeId'] ?? 0));
+        saveUnregisteredQr($db, $number, $accId, (int) ($jumpDetails[strtolower($number)]['bottleTypeId'] ?? 0), true, $jumpDetails[strtolower($number)]['bottleOwner'] ?? null);
         $bottle = verifyVehicleBottle($db, $accId, $number, $action, true);
         if (isset($carried[strtolower($number)])) {
             // Membership only: this is not another physical loading scan.

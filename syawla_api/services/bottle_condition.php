@@ -16,7 +16,8 @@ function requireBottleConditionAccount(PDO $db, int $accId): void
 function getBottleCondition(PDO $db, string $number, bool $lock = false): ?array
 {
     $stmt = $db->prepare('
-        SELECT BottleID, BottleNumber, BottleCondition, BottleOwner, BottleTypeID
+        SELECT BottleID, BottleNumber, BottleCondition, BottleOwner, BottleTypeID,
+            EXISTS (SELECT 1 FROM unregistered_qrs u WHERE u.BottleID = bottles.BottleID) AS WasUnregistered
         FROM bottles WHERE BottleNumber = :number LIMIT 1
         ' . ($lock ? 'FOR UPDATE' : ''));
     $stmt->execute([':number' => $number]);
@@ -42,7 +43,7 @@ function getBottleCondition(PDO $db, string $number, bool $lock = false): ?array
 
     return [
         'bottleId' => (int) $bottle['BottleID'],
-        'isUnregistered' => isUnregisteredQr($bottle['BottleNumber']),
+        'isUnregistered' => (bool) $bottle['WasUnregistered'],
         'isNewUnregistered' => isUnregisteredQr($bottle['BottleNumber']) && empty($bottle['BottleTypeID']),
         'bottleNumber' => $bottle['BottleNumber'],
         'bottleOwner' => $bottle['BottleOwner'],

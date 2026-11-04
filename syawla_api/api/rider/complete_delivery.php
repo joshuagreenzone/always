@@ -5,6 +5,7 @@ header('Content-Type: application/json');
 require_once '../../config/database.php';
 require_once __DIR__ . '/../../services/bottle_condition.php';
 require_once __DIR__ . '/../../services/bottle_cycle.php';
+require_once __DIR__ . '/../../services/delivery_validation.php';
 
 $db = null;
 
@@ -143,10 +144,17 @@ try {
         ]);
     }
 
+    if ($delivery['DeliveryStatus'] === 'DELETED') {
+        respond(400, [
+            'success' => false,
+            'message' => 'This delivery was deleted. Refresh Assigned Deliveries and select a current order.'
+        ]);
+    }
+
     if ($delivery['DeliveryStatus'] === 'CANCELLED') {
         respond(400, [
             'success' => false,
-            'message' => 'This delivery has been cancelled.'
+            'message' => 'This delivery assignment was cancelled. Refresh Assigned Deliveries and select the current assignment.'
         ]);
     }
 
@@ -430,7 +438,7 @@ try {
                 );
             }
 
-            saveUnregisteredQr($db, $bottleNumber, $accId, (int) ($item['bottleTypeId'] ?? 0));
+            saveUnregisteredQr($db, $bottleNumber, $accId, (int) ($item['bottleTypeId'] ?? 0), true, $item['bottleOwner'] ?? null);
             $bottleStmt->execute([
                 ':bottleNumber' => $bottleNumber
             ]);
@@ -443,9 +451,7 @@ try {
 
             $bottleId = (int) $bottle['BottleID'];
             requireBottleReadyForDelivery($db, $bottleId);
-            $transition = requireScanTransition($db, $bottleId, 'DELIVERY_SCAN',
-                $item['jumpReason'] ?? null,
-                array_key_exists('previousScanEventId', $item) ? ($item['previousScanEventId'] ?? 0) : null);
+            requireRiderScanOwnership($db, $bottleId, 'DELIVERY_SCAN', $accId);
             $bottleTypeId = (int) $bottle['BottleTypeID'];
 
             /*
@@ -467,12 +473,13 @@ try {
             unset($remainingItem);
 
             if ($matchedOrderItemId === null) {
-                throw new Exception(
-                    'Bottle ' . $bottleNumber
-                    . ' (' . $bottle['BottleType'] . ') '
-                    . 'does not match any remaining order quantity.'
-                );
+                throw new DomainException(deliveryBottleTypeError(
+                    $bottleNumber, $bottleTypeId, $bottle['BottleType'], $remainingItems
+                ));
             }
+            $transition = requireScanTransition($db, $bottleId, 'DELIVERY_SCAN',
+                $item['jumpReason'] ?? null,
+                array_key_exists('previousScanEventId', $item) ? ($item['previousScanEventId'] ?? 0) : null);
 
             $activeBottleStmt->execute([':bottleId' => $bottleId]);
 

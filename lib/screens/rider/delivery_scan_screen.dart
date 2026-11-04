@@ -3,6 +3,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../services/batch_scan_location.dart';
 import '../../services/scan_lookup_service.dart';
+import '../../services/bottle_service.dart';
 import '../../widgets/common/unregistered_qr_dialog.dart';
 import '../../widgets/common/bottle_scanner_view.dart';
 import '../../widgets/common/rider_scan_card.dart';
@@ -21,6 +22,7 @@ class DeliveryScanScreen extends StatefulWidget {
   final ScanLookupService? lookupService;
   final BatchScanLocation? batchLocation;
   final VehicleBottleService? vehicleService;
+  final BottleService? bottleService;
 
   const DeliveryScanScreen({
     super.key,
@@ -29,6 +31,7 @@ class DeliveryScanScreen extends StatefulWidget {
     this.lookupService,
     this.batchLocation,
     this.vehicleService,
+    this.bottleService,
   });
 
   @override
@@ -86,13 +89,7 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
       // Start GPS on the first scan while the bottle lookup is in flight.
       // Future.wait observes both errors; later scans reuse the same GPS fix.
       final results = await Future.wait<Object>([
-        lookupBottleForScan(
-          context,
-          _lookup,
-          widget.account.accId,
-          bottleNumber,
-          'DELIVERY_SCAN',
-        ),
+        _lookup.get(widget.account.accId, bottleNumber, 'DELIVERY_SCAN'),
         _batchLocation.get(),
       ]);
       if (!mounted) return;
@@ -120,12 +117,14 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
         );
       }
       if (!mounted) return;
-      final transition = await checkScanJump(
-        context: context,
-        bottleNumber: bottleNumber,
-        eventType: 'DELIVERY_SCAN',
-        initialTransition: lookup.transition,
-      );
+      final transition = lookup.isNewUnregistered
+          ? lookup.transition
+          : await checkScanJump(
+              context: context,
+              bottleNumber: bottleNumber,
+              eventType: 'DELIVERY_SCAN',
+              initialTransition: lookup.transition,
+            );
       if (!mounted || transition == null) return;
       final position = await _batchLocation.get();
       if (!mounted) return;
@@ -139,6 +138,7 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
             jumpReason: transition['jumpReason']?.toString(),
             previousScanEventId: transition['previousScanEventId'] as int?,
             bottleTypeId: transition['bottleTypeId'] as int?,
+            lookup: lookup,
           ),
         );
         _scanSuccess = true;
@@ -191,6 +191,42 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
 
     if (!mounted) return;
 
+    try {
+      final details = await prepareUnregisteredBatch(
+        context: context,
+        eventType: 'DELIVERY_SCAN',
+        bottleService: widget.bottleService,
+        transitions: {
+          for (final item in _scannedBottles)
+            if (item.lookup?.isNewUnregistered == true)
+              item.bottleNumber: item.lookup!.transition,
+        },
+      );
+      if (!mounted) return;
+      if (details == null) {
+        setState(() => _isNavigating = false);
+        await _resumeScanner();
+        return;
+      }
+      for (final item in _scannedBottles) {
+        final data = details[item.bottleNumber];
+        if (data != null) {
+          item.bottleTypeId = data['bottleTypeId'] as int;
+          item.bottleOwner = data['bottleOwner'] as String?;
+          item.jumpReason = data['jumpReason'] as String?;
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isNavigating = false;
+        _scanSuccess = false;
+        _scanMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+      await _resumeScanner();
+      return;
+    }
+
     final scannedBottleData = _scannedBottles.map((item) {
       return <String, dynamic>{
         'bottleNumber': item.bottleNumber,
@@ -200,9 +236,11 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
         'jumpReason': item.jumpReason,
         'previousScanEventId': item.previousScanEventId,
         'bottleTypeId': item.bottleTypeId,
+        'bottleOwner': item.bottleOwner,
       };
     }).toList();
 
+    if (!mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -358,7 +396,20 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
+                const Text(
+                  'Unregistered bottles appear in orange. Finish scanning first, '
+                  'then choose their Round/Slim types and one shared skip reason. '
+                  'Registered bottles need their own reason when a step is skipped.',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(height: 8),
                 PendingBottleList(
+                  unregisteredBottles: {
+                    for (final item in _scannedBottles)
+                      if (item.lookup?.isUnregistered == true ||
+                          item.lookup?.isNewUnregistered == true)
+                        item.bottleNumber.toLowerCase(),
+                  },
                   title: 'Bottles to Deliver',
                   bottles: _scannedBottles.map((b) => b.bottleNumber).toList(),
                   onRemove: busy
@@ -396,11 +447,13 @@ class _PendingDeliveryBottle {
   final double latitude;
   final double longitude;
   final double accuracy;
-  final String? jumpReason;
+  String? jumpReason;
   final int? previousScanEventId;
-  final int? bottleTypeId;
+  int? bottleTypeId;
+  String? bottleOwner;
+  final ScanLookup? lookup;
 
-  const _PendingDeliveryBottle({
+  _PendingDeliveryBottle({
     required this.bottleNumber,
     required this.latitude,
     required this.longitude,
@@ -408,5 +461,6 @@ class _PendingDeliveryBottle {
     this.jumpReason,
     this.previousScanEventId,
     this.bottleTypeId,
+    this.lookup,
   });
 }
