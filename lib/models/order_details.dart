@@ -18,6 +18,7 @@ class OrderItemDetails {
   factory OrderItemDetails.fromJson(Map<String, dynamic> json) {
     final quantity = int.parse(json['Quantity'].toString());
     final unitPrice = double.parse(json['UnitPrice'].toString());
+    final savedTotal = json['ItemTotal'] ?? json['TotalAmount'];
 
     return OrderItemDetails(
       orderItemId: int.parse(json['OrderItemID'].toString()),
@@ -25,8 +26,8 @@ class OrderItemDetails {
       bottleType: json['BottleType'].toString(),
       quantity: quantity,
       unitPrice: unitPrice,
-      totalAmount: json['TotalAmount'] != null
-          ? double.parse(json['TotalAmount'].toString())
+      totalAmount: savedTotal != null
+          ? double.parse(savedTotal.toString())
           : quantity * unitPrice,
     );
   }

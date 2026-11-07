@@ -132,7 +132,16 @@ function deliveredAmountSql(string $orderAlias = 'o', ?string $scanDateParam = n
     $legacy = legacyDeliveredAmountSql($orderAlias, $legacyDate);
     return "COALESCE((
         SELECT SUM((
-            SELECT CASE WHEN oi.PromoID IS NOT NULL AND oi.PromoBundleQuantity > 0
+            SELECT CASE WHEN oi.PromoID IS NOT NULL AND EXISTS (
+                SELECT 1 FROM order_items shared WHERE shared.OrderID=oi.OrderID
+                    AND shared.PromoID=oi.PromoID AND shared.OrderItemID<>oi.OrderItemID
+                ) THEN ROUND(LEAST(COUNT(*),oi.Quantity) * COALESCE(oi.LineTotal,oi.Quantity*oi.UnitPrice) / NULLIF(oi.Quantity,0),2)
+                WHEN oi.PromoID IS NOT NULL AND oi.PromoExcessUnitPrice IS NOT NULL
+                    AND oi.PromoBundleQuantity=3
+                THEN CASE WHEN LEAST(COUNT(*), oi.Quantity) >= 3
+                    THEN oi.PromoBundlePrice + (LEAST(COUNT(*), oi.Quantity)-3) * oi.PromoExcessUnitPrice
+                    ELSE LEAST(COUNT(*), oi.Quantity) * oi.UnitPrice END
+                WHEN oi.PromoID IS NOT NULL AND oi.PromoBundleQuantity > 0
                 THEN FLOOR(LEAST(COUNT(*), oi.Quantity) / oi.PromoBundleQuantity) * oi.PromoBundlePrice
                     + MOD(LEAST(COUNT(*), oi.Quantity), oi.PromoBundleQuantity) * oi.UnitPrice
                 ELSE LEAST(COUNT(*), oi.Quantity) * oi.UnitPrice END

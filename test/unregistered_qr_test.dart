@@ -36,7 +36,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Unregistered QR · Ready to confirm'), findsOneWidget);
+    expect(find.text('Unregistered bottle'), findsOneWidget);
     final tiles = tester.widgetList<ListTile>(find.byType(ListTile)).toList();
     expect(tiles[0].tileColor, isNull);
     expect(tiles[1].tileColor, Colors.orange.shade50);

@@ -1,3 +1,5 @@
+import 'receipt_acknowledgement_screen.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../models/account.dart';
@@ -213,6 +215,27 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         padding: const EdgeInsets.all(20),
         children: [
           _card([
+            _detail(
+              'Receipt',
+              'ALW-${order.orderId.toString().padLeft(5, '0')}',
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.receipt_long),
+              label: const Text('View receipt'),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ReceiptAcknowledgementScreen(
+                    riderName: widget.account.accName,
+                    accId: widget.account.accId,
+                    orderId: order.orderId,
+                    bottleCount: 0,
+                    pickup: false,
+                    acknowledgementRequired: false,
+                  ),
+                ),
+              ),
+            ),
             _detail('Customer', order.customerName),
             _detail(
               'Address',

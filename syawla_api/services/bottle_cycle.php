@@ -78,6 +78,24 @@ function requireLoadedBottle(PDO $db, int $id, int $accId): array
     return $cycle;
 }
 
+// An audited loading exception remains valid for the immediately following
+// delivery by that rider. It must not authorize a later bottle cycle.
+function hasDeliveryLoadException(PDO $db, int $id, int $accId): bool
+{
+    $stmt = $db->prepare('SELECT EventType, AccID, IsCycleJump, JumpReason
+        FROM bottle_scan_event WHERE BottleID = ?
+        ORDER BY ScanDateTime DESC, ScanEventID DESC LIMIT 1');
+    $stmt->execute([$id]);
+    $event = $stmt->fetch(PDO::FETCH_ASSOC);
+    $cycle = getBottleCycle($db, $id);
+    return $event && $event['EventType'] === 'LOAD_SCAN'
+        && (int) $event['AccID'] === $accId
+        && (int) $event['IsCycleJump'] === 1
+        && trim((string) $event['JumpReason']) !== ''
+        && $cycle && $cycle['CycleStatus'] === 'LOADED'
+        && (int) $cycle['AccID'] === $accId;
+}
+
 function requireBottlePickupCycle(PDO $db, int $id, int $accId, int $odtId): void
 {
     $cycle = getBottleCycle($db, $id);

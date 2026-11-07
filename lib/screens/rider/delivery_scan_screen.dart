@@ -117,15 +117,8 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
         );
       }
       if (!mounted) return;
-      final transition = lookup.isNewUnregistered
-          ? lookup.transition
-          : await checkScanJump(
-              context: context,
-              bottleNumber: bottleNumber,
-              eventType: 'DELIVERY_SCAN',
-              initialTransition: lookup.transition,
-            );
-      if (!mounted || transition == null) return;
+      // Collect scans first; ask once per previous-status group at confirmation.
+      final transition = lookup.transition;
       final position = await _batchLocation.get();
       if (!mounted) return;
       setState(() {
@@ -215,6 +208,23 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
           item.bottleOwner = data['bottleOwner'] as String?;
           item.jumpReason = data['jumpReason'] as String?;
         }
+      }
+      final reasons = await checkBatchScanJumps(
+        context: context,
+        eventType: 'DELIVERY_SCAN',
+        transitions: {
+          for (final item in _scannedBottles)
+            item.bottleNumber: item.lookup!.transition,
+        },
+      );
+      if (!mounted) return;
+      if (reasons == null) {
+        setState(() => _isNavigating = false);
+        await _resumeScanner();
+        return;
+      }
+      for (final item in _scannedBottles) {
+        item.jumpReason = reasons[item.bottleNumber]!['jumpReason'] as String?;
       }
     } catch (e) {
       if (!mounted) return;
@@ -398,8 +408,8 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
                 const SizedBox(height: 12),
                 const Text(
                   'Unregistered bottles appear in orange. Finish scanning first, '
-                  'then choose their Round/Slim types and one shared skip reason. '
-                  'Registered bottles need their own reason when a step is skipped.',
+                  'then choose their Round/Slim types. Skip reasons are entered '
+                  'once per last scan status when you confirm delivery.',
                   style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                 ),
                 const SizedBox(height: 8),

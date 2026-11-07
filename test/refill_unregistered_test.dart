@@ -16,10 +16,19 @@ import 'package:syawla/widgets/common/rider_scan_card.dart';
 import 'batch_scan_location_test.dart' as gps;
 
 class _Lookup extends ScanLookupService {
+  final bool jump;
+  _Lookup({this.jump = false});
   @override
   Future<ScanLookup> get(int accId, String number, String eventType) async =>
       ScanLookup(BottleCondition(bottleNumber: number, condition: 'HEALTHY'), {
-        'isCycleJump': false,
+        'isCycleJump': jump,
+        'previousEventType': number == 'external-existing'
+            ? 'LOAD_SCAN'
+            : 'PICKUP_SCAN',
+        'expectedPreviousEventType': 'UNLOAD_SCAN',
+        'previousScanEventId': number == 'external-existing'
+            ? 13
+            : (number == 'A-9999' ? 11 : 12),
       }, isNewUnregistered: number != 'external-existing');
 }
 
@@ -72,6 +81,8 @@ void main() {
     'cancel review',
     'cancel type',
     'failure',
+    'grouped reasons',
+    'cancel reason',
   ]) {
     testWidgets('unregistered refill: $action', (tester) async {
       tester.view.physicalSize = const Size(900, 2200);
@@ -91,7 +102,9 @@ void main() {
               accType: 'STATION_WORKER',
             ),
             refillService: service,
-            lookupService: _Lookup(),
+            lookupService: _Lookup(
+              jump: action == 'grouped reasons' || action == 'cancel reason',
+            ),
             bottleService: types,
             batchLocation: BatchScanLocation(
               locate: () async => gps.position(14),
@@ -108,6 +121,7 @@ void main() {
             .widget<BottleScannerView>(find.byType(BottleScannerView))
             .onDetect(BarcodeCapture(barcodes: [Barcode(rawValue: number)]));
         await tester.pumpAndSettle();
+        expect(find.text('A step was skipped'), findsNothing);
       }
       expect(types.loads, 0);
       expect(service.saves, 0);
@@ -155,6 +169,56 @@ void main() {
           await tester.tap(find.text('Register and save refill'));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 400));
+          if (action == 'cancel reason') {
+            expect(
+              find.textContaining('2 bottles · Last scan: pickup'),
+              findsOneWidget,
+            );
+            await tester.tap(find.text('Cancel scan'));
+            await tester.pumpAndSettle();
+            expect(service.saves, 0);
+            expect(find.text('A-9999'), findsOneWidget);
+            expect(
+              tester
+                  .widget<FilledButton>(
+                    find.widgetWithText(FilledButton, 'Review and save refill'),
+                  )
+                  .onPressed,
+              isNotNull,
+            );
+            await tester.pumpWidget(const SizedBox());
+            await tester.pumpAndSettle();
+            return;
+          }
+          if (action == 'grouped reasons') {
+            for (final status in ['pickup', 'load for delivery']) {
+              expect(find.textContaining('Last scan: $status'), findsOneWidget);
+              await tester.enterText(
+                find.byType(TextField),
+                'Shared $status reason',
+              );
+              await tester.pump(const Duration(milliseconds: 400));
+              await tester.tap(find.text('Continue'));
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 400));
+            }
+            expect(
+              service.details!['a-9999']!['jumpReason'],
+              'Shared pickup reason',
+            );
+            expect(
+              service.details!['external-new']!['jumpReason'],
+              'Shared pickup reason',
+            );
+            expect(
+              service.details!['external-existing']!['jumpReason'],
+              'Shared load for delivery reason',
+            );
+            expect(
+              service.details!['external-new']!['previousScanEventId'],
+              12,
+            );
+          }
           expect(service.saves, 1);
           expect(service.numbers, [
             'A-9999',

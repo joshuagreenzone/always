@@ -68,11 +68,21 @@ try {
     $tracked->execute([$standard]);
     $standardId = (int) $tracked->fetchColumn();
     checkQr($standardId > 0, 'Loading did not track the missing company bottle.');
+    checkQr(hasDeliveryLoadException($db, $standardId, $rider),
+        'An audited unregistered loading must allow delivery without a refill record.');
+    checkQr(!hasDeliveryLoadException($db, $standardId, $rider + 1000000),
+        'A loading exception must not transfer to another rider.');
+    $db->prepare('UPDATE bottle_scan_event SET IsCycleJump = 0 WHERE BottleID = ?')->execute([$standardId]);
+    checkQr(!hasDeliveryLoadException($db, $standardId, $rider),
+        'An ordinary load must not bypass refill checks.');
+    $db->prepare('UPDATE bottle_scan_event SET IsCycleJump = 1 WHERE BottleID = ?')->execute([$standardId]);
     $unloaded = saveVehicleBatch($db, $rider, 'RETURN', [$standard], [strtolower($standard) => [
         'jumpReason' => 'Return initially unregistered bottle to station',
     ]]);
     checkQr($unloaded['count'] === 1 && getBottleCycle($db, $standardId)['CycleStatus'] === 'RETURNED',
         'Initially unregistered company bottle could not be unloaded.');
+    checkQr(!hasDeliveryLoadException($db, $standardId, $rider),
+        'An old loading exception must expire after the next scan.');
     $db->exec('ROLLBACK TO SAVEPOINT before_qr');
     $saved = saveVehicleBatch($db, $rider, 'LOAD', [$number], [strtolower($number) => [
         'jumpReason' => 'External bottle entered at loading', 'previousScanEventId' => null,

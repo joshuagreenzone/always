@@ -462,7 +462,8 @@ try {
 
     $latestRefill = $refillStmt->fetch();
 
-    if (!$latestRefill && !$preTransition['isCycleJump']) {
+    $loadException = hasDeliveryLoadException($db, $bottleId, $accId);
+    if (!$latestRefill && !$preTransition['isCycleJump'] && !$loadException) {
 
         http_response_code(400);
 
@@ -514,7 +515,7 @@ try {
      */
 
     if (
-        !$preTransition['isCycleJump'] && $latestPickup && $latestRefill &&
+        !$preTransition['isCycleJump'] && !$loadException && $latestPickup && $latestRefill &&
         strtotime($latestRefill['RefillDateTime']) <=
         strtotime($latestPickup['PickUpDateTime'])
     ) {

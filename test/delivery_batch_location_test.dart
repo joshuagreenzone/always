@@ -30,7 +30,10 @@ class Lookup extends ScanLookupService {
       BottleCondition(bottleNumber: number, condition: 'HEALTHY'),
       {
         'isCycleJump': unknown || jump,
-        'previousScanEventId': unknown ? null : 7,
+        'previousScanEventId': unknown ? null : 7 + numbers.length,
+        'previousEventType': unknown
+            ? null
+            : (['C', 'D'].contains(number) ? 'UNLOAD_SCAN' : 'PICKUP_SCAN'),
         'expectedPreviousEventType': eventType == 'PICKUP_SCAN'
             ? 'DELIVERY_SCAN'
             : 'LOAD_SCAN',
@@ -52,6 +55,7 @@ class UnassignedRider extends pickup.PickupService {
   List<Map<String, dynamic>>? saved;
   @override
   Future<Map<String, dynamic>> completePickup({
+    required Map<String, dynamic> acknowledgement,
     required int accId,
     required int orderId,
     required int deliveryId,
@@ -137,6 +141,52 @@ void main() {
       );
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
+      expect(
+        find.text('I acknowledge that the rider picked up 2 bottles from me.'),
+        findsOneWidget,
+      );
+      expect(service.saved, isNull);
+      await tester.ensureVisible(find.text('Use signed acknowledgement'));
+      await tester.tap(find.text('Use signed acknowledgement'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Enter the receiver name and draw a signature.'),
+        findsOneWidget,
+      );
+      expect(service.saved, isNull);
+      await tester.ensureVisible(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'Receiver Test');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Add signature'));
+      await tester.tap(find.text('Add signature'));
+      await tester.pumpAndSettle();
+      final pad = find.byWidgetPredicate(
+        (w) => w is GestureDetector && w.onPanStart != null,
+      );
+      await tester.ensureVisible(pad);
+      final gesture = await tester.startGesture(tester.getCenter(pad));
+      await gesture.moveBy(const Offset(25, 0));
+      await tester.pump(const Duration(milliseconds: 20));
+      await gesture.moveBy(const Offset(25, -10));
+      await tester.pump(const Duration(milliseconds: 20));
+      await gesture.moveBy(const Offset(25, 10));
+      await tester.pump(const Duration(milliseconds: 20));
+      for (var i = 0; i < 8; i++) {
+        await gesture.moveBy(Offset(i.isEven ? 10 : -10, 0));
+        await tester.pump(const Duration(milliseconds: 30));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done signing'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Use signed acknowledgement'));
+      await tester.tap(find.text('Use signed acknowledgement'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Enter the receiver name and draw a signature.'),
+        findsNothing,
+      );
+      expect(find.text('Use signed acknowledgement'), findsNothing);
       expect(service.saved, hasLength(2));
       expect(service.saved!.map((b) => b['bottleOwner']), [
         'CUSTOMER',
@@ -154,7 +204,7 @@ void main() {
       tester,
     ) async {
       var fixes = 0;
-      final lookup = Lookup(unknown: unknown);
+      final lookup = Lookup(unknown: unknown, jump: !unknown);
       await tester.pumpWidget(
         MaterialApp(
           home: PickupScanScreen(
@@ -205,6 +255,23 @@ void main() {
         await tester.pumpAndSettle();
         await prepareBatch(tester);
         expect(find.text('Confirm Pickup'), findsOneWidget);
+      } else {
+        await tester.tap(find.text('Confirm pickup'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('2 bottles · Last scan: pickup'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Cancel scan'));
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm Pickup'), findsNothing);
+        await tester.tap(find.text('Confirm pickup'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'Shared pickup reason');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Continue'));
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm Pickup'), findsOneWidget);
       }
     });
   }
@@ -213,6 +280,7 @@ void main() {
     testWidgets('delivery batch GPS and deferred details; unknown=$unknown', (
       tester,
     ) async {
+      final numbers = unknown ? ['A', 'B'] : ['A', 'B', 'C', 'D'];
       var fixes = 0;
       final lookup = Lookup(unknown: unknown, jump: !unknown);
       await tester.pumpWidget(
@@ -230,7 +298,7 @@ void main() {
               customerId: 1,
               customerName: 'Customer',
               items: const [],
-              totalQuantity: 2,
+              totalQuantity: numbers.length,
               totalAmount: 30,
               orderDateTime: DateTime(2026),
               orderStatus: 'ASSIGNED',
@@ -252,7 +320,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      for (final number in ['A', 'B']) {
+      for (final number in numbers) {
         final scanner = tester.widget<BottleScannerView>(
           find.byType(BottleScannerView),
         );
@@ -263,32 +331,46 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Choose bottle type'), findsNothing);
-        if (!unknown) {
-          expect(find.text('A step was skipped'), findsOneWidget);
-          await tester.enterText(find.byType(TextField), 'Reason for $number');
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Continue'));
-          await tester.pumpAndSettle();
-        } else {
-          expect(find.text('A step was skipped'), findsNothing);
-          expect(find.text('Assign bottle types'), findsNothing);
-        }
+        expect(find.text('A step was skipped'), findsNothing);
+        expect(find.text('Assign bottle types'), findsNothing);
         await processing;
       }
       expect(fixes, 1);
-      expect(lookup.numbers, ['A', 'B']);
-      await tester.tap(find.text('Confirm Delivery (2)'));
+      expect(lookup.numbers, numbers);
+      await tester.tap(find.text('Confirm Delivery (${numbers.length})'));
       await tester.pumpAndSettle();
       if (unknown) await prepareBatch(tester);
+      if (!unknown) {
+        for (final status in ['pickup', 'return to station']) {
+          expect(
+            find.textContaining('2 bottles · Last scan: $status'),
+            findsOneWidget,
+          );
+          await tester.enterText(
+            find.byType(TextField),
+            'Shared $status reason',
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Continue'));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('A step was skipped'), findsNothing);
+      }
       final confirmation = tester.widget<DeliveryConfirmationScreen>(
         find.byType(DeliveryConfirmationScreen),
       );
-      expect(confirmation.scannedBottles.map((b) => b['latitude']), [14, 14]);
-      expect(confirmation.scannedBottles.map((b) => b['longitude']), [
-        121,
-        121,
-      ]);
-      expect(confirmation.scannedBottles.map((b) => b['accuracy']), [5, 5]);
+      expect(
+        confirmation.scannedBottles.map((b) => b['latitude']),
+        List.filled(numbers.length, 14),
+      );
+      expect(
+        confirmation.scannedBottles.map((b) => b['longitude']),
+        List.filled(numbers.length, 121),
+      );
+      expect(
+        confirmation.scannedBottles.map((b) => b['accuracy']),
+        List.filled(numbers.length, 5),
+      );
       if (unknown) {
         expect(confirmation.scannedBottles.map((b) => b['bottleOwner']), [
           'CUSTOMER',
@@ -297,9 +379,15 @@ void main() {
       }
       if (!unknown) {
         expect(confirmation.scannedBottles.map((b) => b['jumpReason']), [
-          'Reason for A',
-          'Reason for B',
+          'Shared pickup reason',
+          'Shared pickup reason',
+          'Shared return to station reason',
+          'Shared return to station reason',
         ]);
+        expect(
+          confirmation.scannedBottles.map((b) => b['previousScanEventId']),
+          [8, 9, 10, 11],
+        );
       }
       if (unknown) {
         expect(confirmation.scannedBottles.map((b) => b['bottleTypeId']), [

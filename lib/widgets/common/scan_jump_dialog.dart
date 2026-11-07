@@ -11,6 +11,41 @@ String _scanLabel(Object? type) => switch (type) {
   _ => 'no previous scan',
 };
 
+/// Collect one reason for each previous/expected status pair. Each bottle keeps
+/// its own transition reference; cancellation returns no partial batch changes.
+Future<Map<String, Map<String, dynamic>>?> checkBatchScanJumps({
+  required BuildContext context,
+  required String eventType,
+  required Map<String, Map<String, dynamic>> transitions,
+}) async {
+  final result = {
+    for (final entry in transitions.entries)
+      entry.key: Map<String, dynamic>.from(entry.value),
+  };
+  final groups = <String, List<String>>{};
+  for (final entry in transitions.entries) {
+    if (entry.value['isCycleJump'] != true) continue;
+    final key =
+        '${entry.value['previousEventType']}|${entry.value['expectedPreviousEventType']}';
+    (groups[key] ??= []).add(entry.key);
+  }
+  for (final numbers in groups.values) {
+    if (!context.mounted) return null;
+    final reason = await checkScanJump(
+      context: context,
+      bottleNumber: numbers.join(', '),
+      eventType: eventType,
+      initialTransition: transitions[numbers.first],
+      batchBottleCount: numbers.length,
+    );
+    if (!context.mounted || reason == null) return null;
+    for (final number in numbers) {
+      result[number]!['jumpReason'] = reason['jumpReason'];
+    }
+  }
+  return result;
+}
+
 Future<Map<String, dynamic>?> checkScanJump({
   required BuildContext context,
   required String bottleNumber,
@@ -63,7 +98,9 @@ Future<Map<String, dynamic>?> checkScanJump({
               Text(
                 batchBottleCount == null
                     ? 'Bottle $bottleNumber was not scanned at ${_scanLabel(transition['expectedPreviousEventType'])}. Tell us why you are continuing.'
-                    : '$batchBottleCount unregistered bottles were not scanned at ${_scanLabel(transition['expectedPreviousEventType'])}. Enter one reason for all of these bottles.',
+                    : '$batchBottleCount bottles · Last scan: ${_scanLabel(transition['previousEventType'])}.\n'
+                          'Expected step: ${_scanLabel(transition['expectedPreviousEventType'])}. '
+                          'Enter one reason for this group.\n\nBottles: $bottleNumber',
                 style: const TextStyle(color: Color(0xFF71869A), fontSize: 12),
               ),
               const SizedBox(height: 12),

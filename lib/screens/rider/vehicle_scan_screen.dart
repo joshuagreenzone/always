@@ -300,16 +300,13 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
           await _service.verify(widget.account.accId, number, _action);
       if (!mounted) return;
       final deferDetails = lookup?.isNewUnregistered == true;
-      final transition = deferDetails
-          ? lookup!.transition
-          : await checkScanJump(
-              context: context,
-              bottleNumber: number,
-              eventType: widget.returning ? 'UNLOAD_SCAN' : 'LOAD_SCAN',
-              service: widget.transitionService,
-              initialTransition: lookup?.transition,
-            );
-      if (!mounted || transition == null) return;
+      final transition =
+          lookup?.transition ??
+          await (widget.transitionService ?? ScanTransitionService()).check(
+            number,
+            widget.returning ? 'UNLOAD_SCAN' : 'LOAD_SCAN',
+          );
+      if (!mounted) return;
       setState(() {
         _pending.add(bottle['bottleNumber'].toString());
         if (deferDetails) _unregistered.add(number.toLowerCase());
@@ -360,6 +357,19 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
         for (final entry in details.entries) {
           _jumpDetails[entry.key.toLowerCase()] = entry.value;
         }
+      }
+      final reasons = await checkBatchScanJumps(
+        context: context,
+        eventType: widget.returning ? 'UNLOAD_SCAN' : 'LOAD_SCAN',
+        transitions: {
+          for (final number in _pending)
+            if (!_carried.contains(number.toLowerCase()))
+              number: _jumpDetails[number.toLowerCase()]!,
+        },
+      );
+      if (!mounted || reasons == null) return;
+      for (final entry in reasons.entries) {
+        _jumpDetails[entry.key.toLowerCase()] = entry.value;
       }
       final confirmed = await showDialog<bool>(
         context: context,

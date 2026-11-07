@@ -9,6 +9,7 @@ require_once __DIR__ . '/../../services/bottle_cycle.php';
 require_once __DIR__ . '/../../services/payment_billing.php';
 require_once __DIR__ . '/../../services/unassigned_pickup.php';
 
+require_once __DIR__ . '/../../services/system_receipt.php';
 $db = null;
 
 try {
@@ -29,11 +30,13 @@ try {
     $orderId = (int) ($input['orderId'] ?? 0);
     $deliveryId = (int) ($input['deliveryId'] ?? 0);
     $bottles = $input['bottles'] ?? [];
+    $acknowledgement = validateBottleAcknowledgement($input['acknowledgement'] ?? null);
 
     if ($orderId === 0 && $deliveryId === 0 && $accId > 0) {
         if (!is_array($bottles)) throw new InvalidArgumentException('Invalid pickup batch.');
         $db->beginTransaction();
         $result = saveUnassignedPickupBatch($db, $accId, $bottles);
+        saveBottleAcknowledgement($db,$acknowledgement,'PICKUP',$accId,$orderId,$deliveryId,$bottles);
         $db->commit();
         echo json_encode(['success' => true, 'data' => $result]);
         return;
@@ -589,6 +592,8 @@ try {
     /*
      * Commit pickup records and scan events together.
      */
+    saveBottleAcknowledgement($db,$acknowledgement,'PICKUP',$accId,$orderId,$deliveryId,$bottles);
+
     $db->commit();
 
     echo json_encode([

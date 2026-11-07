@@ -7,6 +7,8 @@ require_once __DIR__ . '/../../services/bottle_condition.php';
 require_once __DIR__ . '/../../services/bottle_cycle.php';
 require_once __DIR__ . '/../../services/delivery_validation.php';
 
+require_once __DIR__ . '/../../services/system_receipt.php';
+require_once __DIR__ . '/../../services/payment_billing.php';
 $db = null;
 
 function respond(int $status, array $payload): void
@@ -33,6 +35,7 @@ try {
     $orderId = (int) ($input['orderId'] ?? 0);
     $deliveryId = (int) ($input['deliveryId'] ?? 0);
     $bottles = $input['bottles'] ?? [];
+    $acknowledgement = validateBottleAcknowledgement($input['acknowledgement'] ?? null);
     $incompleteReason = trim(
         (string) ($input['incompleteReason'] ?? '')
     );
@@ -503,7 +506,8 @@ try {
             $refillStmt->execute([':bottleId' => $bottleId]);
             $latestRefill = $refillStmt->fetch(PDO::FETCH_ASSOC);
 
-            if (!$latestRefill && !$transition['isCycleJump']) {
+            $loadException = hasDeliveryLoadException($db, $bottleId, $accId);
+            if (!$latestRefill && !$transition['isCycleJump'] && !$loadException) {
                 throw new Exception(
                     'Bottle ' . $bottleNumber . ' has not been refilled.'
                 );
@@ -513,7 +517,7 @@ try {
             $latestPickup = $latestPickupStmt->fetch(PDO::FETCH_ASSOC);
 
             if (
-                !$transition['isCycleJump'] && $latestPickup && $latestRefill &&
+                !$transition['isCycleJump'] && !$loadException && $latestPickup && $latestRefill &&
                 strtotime($latestRefill['RefillDateTime']) <=
                     strtotime($latestPickup['PickUpDateTime'])
             ) {
@@ -639,6 +643,7 @@ try {
             ':orderId' => $orderId
         ]);
 
+        saveBottleAcknowledgement($db,$acknowledgement,'DELIVERY',$accId,$orderId,$deliveryId,$bottles);
         $db->commit();
 
         respond(200, [
@@ -671,6 +676,9 @@ try {
             'message' => $e->getMessage()
         ]);
     }
+} catch (InvalidArgumentException $e) {
+    if ($db !== null && $db->inTransaction()) $db->rollBack();
+    respond(400, ['success'=>false,'message'=>$e->getMessage()]);
 } catch (PDOException $e) {
     if ($db !== null && $db->inTransaction()) {
         $db->rollBack();

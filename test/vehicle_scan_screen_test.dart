@@ -609,15 +609,15 @@ void main() {
       transitionService: _TransitionService(jump: true),
     );
     await _enterBottle(tester);
+    expect(find.text('A step was skipped'), findsNothing);
+    await tester.tap(find.text('Review and save return'));
+    await tester.pumpAndSettle();
     expect(find.text('A step was skipped'), findsOneWidget);
     expect(find.text('Continue'), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, 'Found at station');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
     await tester.pump(const Duration(milliseconds: 350));
-    await tester.pumpAndSettle();
-    expect(find.text('Review and save return'), findsOneWidget);
-    await tester.tap(find.text('Review and save return'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Confirm'));
     await tester.pumpAndSettle();

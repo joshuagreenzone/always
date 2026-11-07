@@ -94,6 +94,7 @@ void main() {
         'expectedCondition': 'MISSING',
         'condition': 'HEALTHY',
         'note': 'Found at station',
+        'repairSupplyIds': [],
       });
       return _json({
         'success': true,

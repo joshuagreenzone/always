@@ -1,3 +1,5 @@
+import 'receipt_acknowledgement_screen.dart';
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -555,15 +557,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
         return;
       }
 
-      final transition = lookup.isNewUnregistered
-          ? lookup.transition
-          : await checkScanJump(
-              context: context,
-              bottleNumber: bottleNumber,
-              eventType: 'PICKUP_SCAN',
-              initialTransition: lookup.transition,
-            );
-      if (!mounted || transition == null) return;
+      final transition = lookup.transition;
 
       final position = await _batchLocation.get();
       if (!mounted) return;
@@ -644,6 +638,21 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
           item.jumpReason = data['jumpReason'] as String?;
         }
       }
+      final reasons = await checkBatchScanJumps(
+        context: context,
+        eventType: 'PICKUP_SCAN',
+        transitions: {
+          for (final item in _scannedBottles)
+            item.bottleNumber: item.lookup!.transition,
+        },
+      );
+      if (!mounted || reasons == null) {
+        if (mounted) setState(() => _isProcessing = false);
+        return;
+      }
+      for (final item in _scannedBottles) {
+        item.jumpReason = reasons[item.bottleNumber]!['jumpReason'] as String?;
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -658,6 +667,19 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
 
     if (confirmed != true || !mounted) return;
 
+    final acknowledgement = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReceiptAcknowledgementScreen(
+          riderName: widget.account.accName,
+          accId: widget.account.accId,
+          orderId: _order?.orderId ?? 0,
+          bottleCount: _scannedBottles.length,
+          pickup: true,
+        ),
+      ),
+    );
+    if (acknowledgement == null || !mounted) return;
     setState(() {
       _isProcessing = true;
     });
@@ -668,6 +690,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
 
     try {
       final result = await _riderService.completePickup(
+        acknowledgement: acknowledgement,
         accId: widget.account.accId,
         orderId: _order?.orderId ?? 0,
         deliveryId: _order?.deliveryId ?? 0,

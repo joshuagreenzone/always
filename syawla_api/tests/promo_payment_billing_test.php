@@ -1,36 +1,55 @@
 <?php
-// Temporary tables shadow operational tables; fixtures disappear on disconnect.
+/** Rider billing regression with transactional fixtures, avoiding MySQL temporary-table reopen limits. */
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../services/payment_billing.php';
-
 $db = (new Database())->connect();
-$db->exec('CREATE TEMPORARY TABLE orders (OrderID INT, OrderStatus VARCHAR(20), Quantity INT, UnitPrice DECIMAL(12,2))');
-$db->exec('CREATE TEMPORARY TABLE order_items (OrderItemID INT, OrderID INT, BottleTypeID INT, Quantity INT, UnitPrice DECIMAL(12,2), LineTotal DECIMAL(12,2), PromoID INT NULL, PromoBundleQuantity INT NULL, PromoBundlePrice DECIMAL(12,2) NULL)');
-$db->exec('CREATE TEMPORARY TABLE bottles (BottleID INT, BottleTypeID INT)');
-$db->exec('CREATE TEMPORARY TABLE order_delivery_transaction (ODTID INT, OrderID INT, OrderItemID INT NULL, BottleID INT)');
-$db->exec('CREATE TEMPORARY TABLE bottle_scan_event (ODTID INT, EventType VARCHAR(30), ScanDateTime DATETIME)');
-$db->exec("INSERT INTO orders VALUES (1, 'DELIVERED', 3, 15)");
-$db->exec('INSERT INTO order_items VALUES (1, 1, 1, 3, 15, 35, 1, 3, 35)');
-for ($id = 1; $id <= 3; $id++) {
-    $db->exec("INSERT INTO bottles VALUES ($id, 1)");
-    $db->exec("INSERT INTO order_delivery_transaction VALUES ($id, 1, 1, $id)");
-    $db->exec("INSERT INTO bottle_scan_event VALUES ($id, 'DELIVERY_SCAN', NOW())");
-}
-function expectAmount(PDO $db, float $expected, string $case): void
+$db->beginTransaction();
+function expectAmount(PDO $db, int $orderId, float $expected, string $case): void
 {
-    $actual = riderBillableAmount($db, 1);
-    if ($actual !== $expected) throw new RuntimeException("$case: expected $expected, got $actual");
-    echo "PASS: $case ($actual)\n";
+    $actual = riderBillableAmount($db, $orderId);
+    if (abs($actual - $expected) > 0.001) {
+        throw new RuntimeException("{$case}: expected {$expected}, got {$actual}");
+    }
+    echo "PASS: {$case} ({$actual})\n";
 }
-expectAmount($db, 35.0, 'Full promo delivery bills 35 instead of 45');
-$paid = 35.0;
-if (round(riderBillableAmount($db, 1) - $paid, 2) !== 0.0) throw new RuntimeException('Full promo payment must settle the balance.');
-if (round(riderBillableAmount($db, 1) - 20.0, 2) !== 15.0) throw new RuntimeException('Partial promo payment must retain 15 balance.');
-$db->exec("UPDATE orders SET OrderStatus = 'INCOMPLETE'");
-$db->exec('DELETE FROM bottle_scan_event WHERE ODTID = 3');
-expectAmount($db, 30.0, 'Incomplete bundle charges two delivered bottles normally');
-$db->exec('UPDATE order_items SET PromoID = NULL, PromoBundleQuantity = NULL, PromoBundlePrice = NULL, LineTotal = 45');
-expectAmount($db, 30.0, 'Non-promo delivered billing is preserved');
-$db->exec('DELETE FROM order_items');
-expectAmount($db, 30.0, 'Legacy orders without items retain unit pricing');
-echo "Promo payment billing regression checks passed; no operational rows changed.\n";
+try {
+    $type = $db->query('SELECT BottleTypeID, Price FROM bottle_types WHERE Price>33.34 LIMIT 1')->fetch();
+    $customer = (int) $db->query('SELECT CustomerID FROM customers LIMIT 1')->fetchColumn();
+    $rider = (int) $db->query("SELECT AccID FROM account_roles WHERE Role='RIDER' LIMIT 1")->fetchColumn();
+    $promo = (int) $db->query('SELECT PromoID FROM promos LIMIT 1')->fetchColumn();
+    if (!$type || !$customer || !$rider || !$promo) throw new RuntimeException('Reference fixtures are required.');
+    $db->prepare("INSERT INTO orders (CustomerID,BottleTypeID,Quantity,UnitPrice,OrderStatus,PaymentStatus) VALUES (?,?,6,?,'DELIVERED','UNPAID')")
+        ->execute([$customer,$type['BottleTypeID'],$type['Price']]);
+    $orderId = (int) $db->lastInsertId();
+    $db->prepare('INSERT INTO order_items (OrderID,BottleTypeID,Quantity,UnitPrice,LineTotal,PromoID,PromoName,PromoBundleQuantity,PromoBundlePrice,PromoExcessUnitPrice) VALUES (?,?,6,?,205,?,\'Billing regression\',3,100,35)')
+        ->execute([$orderId,$type['BottleTypeID'],$type['Price'],$promo]);
+    $itemId = (int) $db->lastInsertId();
+    $db->prepare("INSERT INTO delivery (OrderID,AccID,DeliveryStatus) VALUES (?,?,'DELIVERED')")->execute([$orderId,$rider]);
+    $deliveryId = (int) $db->lastInsertId();
+    for ($n=1; $n<=6; $n++) {
+        $db->prepare('INSERT INTO bottles (BottleNumber,BottleTypeID) VALUES (?,?)')->execute(['MOB-PROMO-'.bin2hex(random_bytes(8)),$type['BottleTypeID']]);
+        $bottleId = (int) $db->lastInsertId();
+        $db->prepare('INSERT INTO order_delivery_transaction (OrderID,OrderItemID,DeliveryID,BottleID) VALUES (?,?,?,?)')->execute([$orderId,$itemId,$deliveryId,$bottleId]);
+        $odtId = (int) $db->lastInsertId();
+        $db->prepare("INSERT INTO bottle_scan_event (BottleID,AccID,EventType,OrderID,DeliveryID,ODTID) VALUES (?,?,'DELIVERY_SCAN',?,?,?)")->execute([$bottleId,$rider,$orderId,$deliveryId,$odtId]);
+        $expected = $n<3 ? $n*(float)$type['Price'] : 100+($n-3)*35;
+        expectAmount($db,$orderId,$expected,"{$n} delivered bottles use saved promo price");
+    }
+    if (round(riderBillableAmount($db,$orderId)-205,2)!==0.0 || round(riderBillableAmount($db,$orderId)-100,2)!==105.0) {
+        throw new RuntimeException('Full/partial payment balance is incorrect.');
+    }
+    $db->prepare('UPDATE order_items SET PromoExcessUnitPrice=NULL,LineTotal=200 WHERE OrderID=?')->execute([$orderId]);
+    expectAmount($db,$orderId,200,'Older repeating bundle remains unchanged');
+    foreach ([40,35,30] as $price) {
+        $db->prepare('UPDATE order_items SET PromoBundleQuantity=1,PromoBundlePrice=?,LineTotal=? WHERE OrderID=?')->execute([$price,6*$price,$orderId]);
+        expectAmount($db,$orderId,6*$price,"1-for-{$price} remains unchanged");
+    }
+    $db->prepare('UPDATE order_items SET PromoID=NULL,PromoBundleQuantity=NULL,PromoBundlePrice=NULL,LineTotal=Quantity*UnitPrice WHERE OrderID=?')->execute([$orderId]);
+    expectAmount($db,$orderId,6*(float)$type['Price'],'Non-promo delivery remains unchanged');
+    $db->prepare('UPDATE order_delivery_transaction SET OrderItemID=NULL WHERE OrderID=?')->execute([$orderId]);
+    $db->prepare('DELETE FROM order_items WHERE OrderID=?')->execute([$orderId]);
+    expectAmount($db,$orderId,6*(float)$type['Price'],'Legacy orders without items retain unit pricing');
+    echo "Promo payment billing passed; all fixtures rolled back.\n";
+} finally {
+    $db->rollBack();
+}

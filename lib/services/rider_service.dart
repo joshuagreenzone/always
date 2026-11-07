@@ -228,7 +228,22 @@ class RiderService {
   // }
   //
 
+  Future<Map<String, dynamic>> getReceipt({
+    required int accId,
+    required int orderId,
+  }) async {
+    final response = await _apiService.dio.get(
+      'api/rider/get_receipt.php',
+      queryParameters: {'accId': accId, 'orderId': orderId},
+    );
+    if (response.data is! Map || response.data['success'] != true) {
+      throw Exception('Unable to load receipt.');
+    }
+    return Map<String, dynamic>.from(response.data['data']);
+  }
+
   Future<Map<String, dynamic>> completeDelivery({
+    required Map<String, dynamic> acknowledgement,
     required int accId,
     required int orderId,
     required int deliveryId,
@@ -249,6 +264,7 @@ class RiderService {
       final response = await _apiService.dio.post(
         'api/rider/complete_delivery.php',
         data: {
+          'acknowledgement': acknowledgement,
           'accId': accId,
           'orderId': orderId,
           'deliveryId': deliveryId,
@@ -371,6 +387,7 @@ class RiderService {
   //
 
   Future<Map<String, dynamic>> completePickup({
+    required Map<String, dynamic> acknowledgement,
     required int accId,
     required int orderId,
     required int deliveryId,
@@ -380,6 +397,7 @@ class RiderService {
       final response = await _apiService.dio.post(
         'api/rider/complete_pickup.php',
         data: {
+          'acknowledgement': acknowledgement,
           'accId': accId,
           'orderId': orderId,
           'deliveryId': deliveryId,

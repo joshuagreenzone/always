@@ -126,13 +126,7 @@ class _RefillScreenState extends State<RefillScreen> {
           : await _refillService.verifyBottle(number);
 
       if (!mounted) return;
-      final transition = await checkScanJump(
-        context: context,
-        bottleNumber: bottle.bottleNumber,
-        eventType: 'REFILL_SCAN',
-        initialTransition: lookup.transition,
-      );
-      if (!mounted || transition == null) return;
+      final transition = lookup.transition;
 
       final verifiedNumber = bottle.bottleNumber.trim();
 
@@ -264,6 +258,26 @@ class _RefillScreenState extends State<RefillScreen> {
             'bottleTypeId': entry.value.bottleTypeId,
           };
         }
+      }
+      final reasons = await checkBatchScanJumps(
+        context: context,
+        eventType: 'REFILL_SCAN',
+        transitions: {
+          for (final bottle in _batch)
+            bottle.bottleNumber:
+                _jumpDetails[bottle.bottleNumber.toLowerCase()]!,
+        },
+      );
+      if (!mounted) return;
+      if (reasons == null) {
+        setState(() {
+          _isSaving = false;
+          _isScanning = true;
+        });
+        return;
+      }
+      for (final entry in reasons.entries) {
+        _jumpDetails[entry.key.toLowerCase()] = entry.value;
       }
       final position = await _batchLocation.get();
 

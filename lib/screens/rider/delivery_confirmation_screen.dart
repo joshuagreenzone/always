@@ -8,6 +8,7 @@ import '../../theme/app_sizes.dart';
 import '../../services/rider_service.dart';
 
 import 'payment_screen.dart';
+import 'receipt_acknowledgement_screen.dart';
 
 class DeliveryConfirmationScreen extends StatefulWidget {
   final Account account;
@@ -119,6 +120,19 @@ class _DeliveryConfirmationScreenState
       return;
     }
 
+    final acknowledgement = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ReceiptAcknowledgementScreen(
+          riderName: widget.account.accName,
+          accId: widget.account.accId,
+          orderId: widget.order.orderId,
+          bottleCount: scannedCount,
+          pickup: false,
+        ),
+      ),
+    );
+    if (acknowledgement == null || !mounted) return;
     setState(() => _isSubmitting = true);
 
     try {
@@ -127,6 +141,7 @@ class _DeliveryConfirmationScreenState
       // Save the delivery first. The API must support incompleteReason
       // and mark the delivery INCOMPLETE when fewer bottles are delivered.
       await riderService.completeDelivery(
+        acknowledgement: acknowledgement,
         accId: widget.account.accId,
         orderId: widget.order.orderId,
         deliveryId: widget.order.deliveryId,

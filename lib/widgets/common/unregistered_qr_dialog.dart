@@ -4,7 +4,6 @@ import '../../models/bottle_type.dart';
 import '../../services/bottle_service.dart';
 import '../../services/scan_lookup_service.dart';
 import 'refill_bottle_types_dialog.dart';
-import 'scan_jump_dialog.dart';
 import 'bottle_owners_dialog.dart';
 
 Future<Map<String, Map<String, dynamic>>?> prepareUnregisteredBatch({
@@ -34,22 +33,12 @@ Future<Map<String, Map<String, dynamic>>?> prepareUnregisteredBatch({
         BottleOwnersDialog(bottleNumbers: transitions.keys.toList()),
   );
   if (!context.mounted || owners == null) return null;
-  final first = transitions.entries.first;
-  final shared = await checkScanJump(
-    context: context,
-    bottleNumber: first.key,
-    eventType: eventType,
-    initialTransition: first.value,
-    batchBottleCount: transitions.length,
-  );
-  if (!context.mounted || shared == null) return null;
   return {
     for (final entry in transitions.entries)
       entry.key: {
         ...entry.value,
         'bottleTypeId': assignments[entry.key]!.bottleTypeId,
         'bottleOwner': owners[entry.key],
-        'jumpReason': shared['jumpReason'],
       },
   };
 }
