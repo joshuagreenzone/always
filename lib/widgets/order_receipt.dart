@@ -14,14 +14,18 @@ class OrderReceipt extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+        Expanded(
+          flex: 2,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+            ),
           ),
         ),
         const SizedBox(width: 12),
         Expanded(
+          flex: 3,
           child: Text(
             value,
             textAlign: TextAlign.right,
@@ -38,7 +42,14 @@ class OrderReceipt extends StatelessWidget {
   Widget build(BuildContext context) {
     final order = receipt['order'] as Map;
     final items = receipt['items'] as List? ?? [];
+    final deliveryFee =
+        double.tryParse('${receipt['deliveryFee'] ?? order['DeliveryFee']}') ??
+        0;
+    final subtotal =
+        double.tryParse('${receipt['bottleSubtotal']}') ??
+        ((double.tryParse('${receipt['total']}') ?? 0) - deliveryFee);
     final date = DateTime.tryParse('${order['OrderDateTime']}');
+    final deliveryDate = DateTime.tryParse('${order['DeliveryDateTime']}');
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 356),
@@ -92,6 +103,16 @@ class OrderReceipt extends StatelessWidget {
                       ? ''
                       : DateFormat('MMM dd, yyyy hh:mm a').format(date),
                 ),
+                row(
+                  'Delivery date & time',
+                  deliveryDate == null
+                      ? '-'
+                      : DateFormat('MMM dd, yyyy hh:mm a').format(deliveryDate),
+                ),
+                row(
+                  'Payment status',
+                  '${order['PaymentStatus'] ?? '-'}'.replaceAll('_', ' '),
+                ),
                 row('Customer', '${order['CustomerName']}'),
                 row(
                   'Address',
@@ -108,41 +129,31 @@ class OrderReceipt extends StatelessWidget {
                 const SizedBox(height: 16),
                 const _ReceiptRule(),
                 const SizedBox(height: 12),
-                const Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'ITEM / QTY × PRICE',
-                        style: TextStyle(fontSize: 10),
-                      ),
-                    ),
-                    Text('AMOUNT', style: TextStyle(fontSize: 10)),
-                  ],
+                DefaultTextStyle.merge(
+                  style: const TextStyle(fontSize: 10),
+                  child: row('ITEM', 'AMOUNT'),
                 ),
                 const SizedBox(height: 14),
                 for (final item in items) ...[
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${item['BottleType'] ?? 'Bottle'}',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Text(money(item['LineTotal'])),
-                    ],
+                  row(
+                    '${item['BottleType'] ?? 'Bottle'}',
+                    money(item['LineTotal']),
+                    bold: true,
                   ),
                   const SizedBox(height: 2),
-                  Text('${item['Quantity']} × ${money(item['UnitPrice'])}'),
+                  row(
+                    'Qty × price',
+                    '${item['Quantity']} × ${money(item['UnitPrice'])}',
+                  ),
                   const SizedBox(height: 12),
                 ],
                 const SizedBox(height: 12),
-                Text('Total bottles: ${receipt['quantity']}'),
+                row('Total bottles', '${receipt['quantity']}'),
                 const SizedBox(height: 12),
                 const _ReceiptRule(),
                 const SizedBox(height: 16),
+                row('Bottle subtotal', money(subtotal)),
+                row('Delivery fee', money(deliveryFee)),
                 row('Order total', money(receipt['total'])),
                 row('Billable amount', money(receipt['billableAmount'])),
                 row('Amount paid', money(receipt['paidAmount'])),

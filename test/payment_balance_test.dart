@@ -35,7 +35,11 @@ class BalanceService extends RiderService {
 }
 
 void main() {
-  Future<void> open(WidgetTester tester, BalanceService service) async {
+  Future<void> open(
+    WidgetTester tester,
+    BalanceService service, {
+    bool beforeAcknowledgement = false,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         home: PaymentScreen(
@@ -49,12 +53,110 @@ void main() {
           order: order(),
           scannedBottles: const [{}, {}, {}],
           riderService: service,
+          returnToConfirmation: beforeAcknowledgement,
         ),
       ),
     );
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'pre-delivery collection uses unpaid order total when billable balance is zero',
+    (tester) async {
+      await open(
+        tester,
+        BalanceService()..balance = 0,
+        beforeAcknowledgement: true,
+      );
+      expect(find.text('\u20b135.00'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).enabled,
+        isTrue,
+      );
+      await tester.scrollUntilVisible(
+        find.text('Continue to acknowledgement'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        tester
+            .widget<ElevatedButton>(
+              find.widgetWithText(
+                ElevatedButton,
+                'Continue to acknowledgement',
+              ),
+            )
+            .onPressed,
+        isNotNull,
+      );
+    },
+  );
+  testWidgets(
+    'partial account delivery enables payment for the previewed amount',
+    (tester) async {
+      final service = BalanceService()..balance = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PaymentScreen(
+            account: Account(
+              accId: 3,
+              accName: 'Rider',
+              accEmail: '',
+              accUsername: 'rider',
+              accType: 'RIDER',
+            ),
+            order: order(),
+            scannedBottles: const [{}],
+            riderService: service,
+            returnToConfirmation: true,
+            deliveryOrders: [
+              DeliveryPaymentOrder(order: order(), collectionLimit: 20),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('\u20b120.00'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Continue to acknowledgement'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        tester
+            .widget<ElevatedButton>(
+              find.widgetWithText(
+                ElevatedButton,
+                'Continue to acknowledgement',
+              ),
+            )
+            .onPressed,
+        isNotNull,
+      );
+    },
+  );
+
+  testWidgets(
+    'payment before acknowledgement does not claim delivery is complete',
+    (tester) async {
+      await open(tester, BalanceService(), beforeAcknowledgement: true);
+      await tester.scrollUntilVisible(
+        find.text('Continue without payment'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Continue without payment'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Continue to customer acknowledgement.'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('The delivery has already been submitted.'),
+        findsNothing,
+      );
+    },
+  );
   testWidgets(
     'shows highlighted remaining balance and defaults amount to zero',
     (tester) async {
@@ -74,10 +176,7 @@ void main() {
       final service = BalanceService()..fail = true;
       await open(tester, service);
       expect(find.text('Unable to connect.'), findsOneWidget);
-      expect(
-        tester.widget<TextField>(find.byType(TextField).first).enabled,
-        isFalse,
-      );
+      expect(find.byType(TextField), findsNothing);
       service.fail = false;
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
@@ -94,43 +193,16 @@ void main() {
   ) async {
     await open(tester, BalanceService()..balance = 0);
     expect(find.text('\u20b10.00'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Save payment'),
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(
-      tester
-          .widget<ElevatedButton>(
-            find.widgetWithText(ElevatedButton, 'Save payment'),
-          )
-          .onPressed,
-      isNull,
-    );
+    expect(find.text('No payment is due for this order.'), findsOneWidget);
+    expect(find.text('Save payment'), findsNothing);
+    expect(find.text('Continue'), findsOneWidget);
   });
 
-  testWidgets('electronic methods show receipt requirement and retain amount', (
-    tester,
-  ) async {
+  testWidgets('riders only see cash payment', (tester) async {
     await open(tester, BalanceService());
-    expect(find.text('Required for this payment method'), findsNothing);
+    expect(find.text('Cash'), findsOneWidget);
+    expect(find.text('GCash'), findsNothing);
+    expect(find.text('Bank'), findsNothing);
     expect(find.text('Add receipt photo'), findsNothing);
-    expect(find.byIcon(Icons.camera_alt_outlined), findsNothing);
-    for (final method in ['GCash', 'Bank']) {
-      await tester.tap(find.text(method));
-      await tester.pumpAndSettle();
-      expect(find.text('Required for this payment method'), findsOneWidget);
-      expect(find.text('Add receipt photo'), findsOneWidget);
-      expect(find.byIcon(Icons.camera_alt_outlined), findsOneWidget);
-      expect(
-        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
-        '0',
-      );
-    }
-    await tester.tap(find.text('Cash'));
-    await tester.pumpAndSettle();
-    expect(find.text('Required for this payment method'), findsNothing);
-    expect(find.text('Add receipt photo'), findsNothing);
-    expect(find.byIcon(Icons.camera_alt_outlined), findsNothing);
   });
 }

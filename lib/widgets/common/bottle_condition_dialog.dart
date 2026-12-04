@@ -35,10 +35,10 @@ Future<bool> checkBottleConditionForScan({
       duration: const Duration(seconds: 2),
     ),
   );
-  if (bottle.isHealthy) {
+  if (bottle.isUsable) {
     if (requireRecoveryRefill && bottle.needsRefillAfterRecovery) {
       throw Exception(
-        'Bottle ${bottle.bottleNumber} was restored to healthy. Refill it again before delivery.',
+        'Bottle ${bottle.bottleNumber} was recovered. Refill it again before delivery.',
       );
     }
     return true;
@@ -64,7 +64,7 @@ Future<bool> checkBottleConditionForScan({
     ),
   );
   if (updated == null) return false;
-  return (updated.isHealthy &&
+  return (updated.isUsable &&
           !(requireRecoveryRefill && updated.needsRefillAfterRecovery)) ||
       (allowDamagedPickup && updated.condition == 'DAMAGED');
 }
@@ -197,13 +197,13 @@ class _BottleConditionDialogState extends State<BottleConditionDialog> {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            saved.isHealthy
+                            saved.isUsable
                                 ? saved.needsRefillAfterRecovery
                                       ? 'Refill this bottle again before delivery.'
                                       : 'Continue scanning this bottle.'
                                 : widget.allowDamagedPickup &&
                                       saved.condition == 'DAMAGED'
-                                ? 'This damaged bottle can be ${widget.damagedActionLabel.startsWith('Return') ? 'returned to the station' : 'picked up'}. Refill and delivery remain blocked.'
+                                ? 'This damaged bottle can be ${widget.damagedActionLabel.startsWith('Return') ? 'returned to the station' : 'picked up'}. The bottle is still usable.'
                                 : 'This bottle will be skipped while it is ${saved.condition.toLowerCase()}.',
                           ),
                         ],
@@ -221,7 +221,7 @@ class _BottleConditionDialogState extends State<BottleConditionDialog> {
                             Text(
                               widget.allowDamagedPickup &&
                                       widget.bottle.condition == 'DAMAGED'
-                                  ? 'You can ${widget.damagedActionLabel.startsWith('Return') ? 'return' : 'pick up'} this bottle while keeping it damaged. Refill and delivery remain blocked.'
+                                  ? 'You can ${widget.damagedActionLabel.startsWith('Return') ? 'return' : 'pick up'} this bottle while keeping it damaged. The bottle is still usable.'
                                   : 'Choose its condition and add a required note.',
                             ),
                             if (widget.bottle.updatedAt != null) ...[

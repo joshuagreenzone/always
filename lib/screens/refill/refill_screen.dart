@@ -1,3 +1,5 @@
+import '../../widgets/common/skeleton.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../services/batch_scan_location.dart';
@@ -47,6 +49,8 @@ class _RefillScreenState extends State<RefillScreen> {
   late final _batchLocation = widget.batchLocation ?? BatchScanLocation();
   late final _lookup = widget.lookupService ?? ScanLookupService();
   final List<Bottle> _batch = [];
+  final Map<String, String> _rejected = {};
+  final Map<int, String> _typeNames = {};
   final Set<String> _batchNumbers = {};
   final Map<String, Map<String, dynamic>> _jumpDetails = {};
 
@@ -111,7 +115,10 @@ class _RefillScreenState extends State<RefillScreen> {
       );
       if (!mounted) return;
       if (!ready) {
-        setState(() => _errorMessage = 'Bottle not added');
+        setState(() {
+          _errorMessage = 'Bottle not added';
+          _rejected[number] = 'Bottle condition was not accepted';
+        });
         return;
       }
       final bottle = lookup.isNewUnregistered
@@ -137,6 +144,10 @@ class _RefillScreenState extends State<RefillScreen> {
       } else {
         setState(() {
           _batch.add(bottle);
+          _rejected.remove(number);
+          if (bottle.bottleTypeId > 0) {
+            _typeNames[bottle.bottleTypeId] = bottle.bottleType;
+          }
           _batchNumbers.add(verifiedNumber);
           _jumpDetails[verifiedNumber.toLowerCase()] = transition;
           _errorMessage = null;
@@ -187,14 +198,14 @@ class _RefillScreenState extends State<RefillScreen> {
         return AlertDialog(
           title: Text(
             unregistered.isEmpty
-                ? 'Save Refill Batch?'
+                ? 'Review Refill Batch?'
                 : 'These bottles are not registered',
           ),
           content: SingleChildScrollView(
             child: Text(
               unregistered.isEmpty
-                  ? 'You have verified ${_batch.length} bottle(s).\n\nSave their refill records now?'
-                  : '${unregistered.map((bottle) => bottle.bottleNumber).join('\n')}\n\nContinue to choose their bottle types, register them, and save this refill batch?',
+                  ? 'You have verified ${_batch.length} bottle(s).\n\nContinue to review bottle counts and expected supplies?'
+                  : '${unregistered.map((bottle) => bottle.bottleNumber).join('\n')}\n\nContinue to choose bottle types and review this refill batch?',
             ),
           ),
           actions: [
@@ -204,7 +215,7 @@ class _RefillScreenState extends State<RefillScreen> {
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(unregistered.isEmpty ? 'Save Batch' : 'Continue'),
+              child: Text(unregistered.isEmpty ? 'Review' : 'Continue'),
             ),
           ],
         );
@@ -238,6 +249,7 @@ class _RefillScreenState extends State<RefillScreen> {
           context: context,
           barrierDismissible: false,
           builder: (_) => RefillBottleTypesDialog(
+            continueLabel: 'Continue to review',
             bottleNumbers: unregistered
                 .map((bottle) => bottle.bottleNumber)
                 .toList(),
@@ -278,6 +290,92 @@ class _RefillScreenState extends State<RefillScreen> {
       }
       for (final entry in reasons.entries) {
         _jumpDetails[entry.key.toLowerCase()] = entry.value;
+      }
+      final counts = <int, int>{};
+      for (final bottle in _batch) {
+        final id = bottle.bottleTypeId == 0
+            ? (_jumpDetails[bottle.bottleNumber.toLowerCase()]?['bottleTypeId']
+                      as int? ??
+                  0)
+            : bottle.bottleTypeId;
+        counts[id] = (counts[id] ?? 0) + 1;
+      }
+      final preview = await _refillService.previewSupplies(counts);
+      if (!mounted) return;
+      final supplies = (preview['supplies'] as List).cast<Map>();
+      final missing = (preview['missingTypes'] as List);
+      final shortage = supplies.any(
+        (s) => (s['expected'] as num) > (s['available'] as num),
+      );
+      final approved = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Review refill batch'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Bottle counts',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                for (final item in counts.entries)
+                  Text(
+                    '${_typeNames[item.key] ?? 'Type #${item.key}'}: ${item.value}',
+                  ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Expected supply use',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                for (final item in supplies)
+                  Text(
+                    '${item['name']}: ${item['expected']} (${item['available']} available)',
+                  ),
+                if (missing.isNotEmpty)
+                  const Text(
+                    'A bottle type has no valid supply rule. Ask an administrator to configure it.',
+                  ),
+                if (shortage)
+                  const Text(
+                    'Insufficient supply stock. Receive stock before saving.',
+                  ),
+                const SizedBox(height: 12),
+                Text(
+                  'Rejected scans: ${_rejected.length}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                for (final item in _rejected.entries)
+                  Text('${item.key}: ${item.value}'),
+                const SizedBox(height: 12),
+                const Text(
+                  'Supply availability is checked again when the batch is saved.',
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Back'),
+            ),
+            FilledButton(
+              onPressed: missing.isNotEmpty || shortage
+                  ? null
+                  : () => Navigator.pop(dialogContext, true),
+              child: const Text('Save batch'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (approved != true) {
+        setState(() {
+          _isSaving = false;
+        });
+        return;
       }
       final position = await _batchLocation.get();
 
@@ -695,6 +793,13 @@ class _RefillScreenState extends State<RefillScreen> {
                         ],
                       ),
                       const SizedBox(height: 10),
+                      for (final name
+                          in _batch.map((b) => b.bottleType).toSet())
+                        Text(
+                          '$name: ${_batch.where((b) => b.bottleType == name).length}',
+                        ),
+                      Text('Rejected scans: ${_rejected.length}'),
+                      const SizedBox(height: 10),
                       const Text(
                         'Verified bottles are saved when you confirm the batch.',
                         style: TextStyle(
@@ -799,7 +904,7 @@ class _RefillScreenState extends State<RefillScreen> {
                 ? const SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: Skeleton(strokeWidth: 2),
                   )
                 : const Icon(Icons.water_drop_outlined, size: 20),
             label: Text(

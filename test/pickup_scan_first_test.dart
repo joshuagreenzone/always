@@ -129,7 +129,7 @@ void main() {
       expect(find.text('Sample customer'), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('Order #42')).dy,
-        greaterThan(tester.getTopLeft(find.text('Start Scanning')).dy),
+        greaterThan(tester.getTopLeft(find.text('Open scanner')).dy),
       );
       expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
       await tester.ensureVisible(find.text('Assigned deliveries'));

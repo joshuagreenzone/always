@@ -1,3 +1,4 @@
+import '../common/skeleton.dart';
 import 'package:flutter/material.dart';
 
 import '../../screens/home/home_screen.dart';
@@ -123,7 +124,7 @@ class _LoginFormState extends State<LoginForm> {
                   ? const SizedBox(
                       width: 24,
                       height: 24,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: Skeleton(strokeWidth: 2),
                     )
                   : const Text('LOGIN'),
             ),

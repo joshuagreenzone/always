@@ -1,9 +1,8 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../../models/account.dart';
 import '../../services/auth_service.dart';
+import '../../services/api_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
@@ -15,6 +14,7 @@ import '../refill/refill_screen.dart';
 import '../refill/refilled_bottles_screen.dart';
 
 import 'bottle_registration_screen.dart';
+import 'bottle_state_scan_screen.dart';
 import 'dispenser_registration_screen.dart';
 import '../rider/dispenser_scan_screen.dart';
 
@@ -35,9 +35,7 @@ class StationWorkerHomeScreen extends StatelessWidget {
           content: const Text('Are you sure you want to logout?'),
           actions: [
             TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-              },
+              onPressed: () => Navigator.pop(dialogContext),
               child: const Text('Cancel'),
             ),
             ElevatedButton(
@@ -72,418 +70,383 @@ class StationWorkerHomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final headerKey = GlobalKey<_HeroHeaderState>();
+    double? startY;
+    int? activePointer;
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6F9),
-      body: CustomScrollView(
-        slivers: [
-          // --------------------------------------------------
-          // HERO HEADER
-          // --------------------------------------------------
-
-          SliverToBoxAdapter(
-            child: _HeroHeader(
-              name: account.accName,
-              onLogout: () {
-                _showLogoutDialog(context);
-              },
+      body: Listener(
+        onPointerDown: (event) {
+          if (activePointer == null) {
+            activePointer = event.pointer;
+            startY = event.position.dy;
+          }
+        },
+        onPointerUp: (event) {
+          if (event.pointer != activePointer) return;
+          if (startY != null && event.position.dy - startY! > 60) {
+            headerKey.currentState?.refresh();
+          }
+          activePointer = null;
+          startY = null;
+        },
+        onPointerCancel: (event) {
+          if (event.pointer == activePointer) {
+            activePointer = null;
+            startY = null;
+          }
+        },
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: _HeroHeader(
+                key: headerKey,
+                name: account.accName,
+                accId: account.accId,
+                onLogout: () => _showLogoutDialog(context),
+              ),
             ),
-          ),
-
-          // --------------------------------------------------
-          // QUICK ACTIONS
-          // --------------------------------------------------
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSizes.screenPadding,
-              AppSpacing.md,
-              AppSizes.screenPadding,
-              AppSizes.screenPadding,
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSizes.screenPadding,
+                AppSpacing.md,
+                AppSizes.screenPadding,
+                AppSizes.screenPadding,
+              ),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  const _SectionLabel('STATION FLOW'),
+                  const SizedBox(height: AppSpacing.md),
+                  _CardGrid(
+                    children: [
+                      _DashboardCard(
+                        icon: Icons.water_drop_rounded,
+                        iconColor: const Color(0xFF0284C7),
+                        title: 'Refill',
+                        description: 'Scan and register a refilled bottle.',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => RefillScreen(account: account),
+                            ),
+                          );
+                        },
+                      ),
+                      _DashboardCard(
+                        icon: Icons.format_list_bulleted_rounded,
+                        iconColor: const Color(0xFFD97706),
+                        title: 'Ready for Loading',
+                        description:
+                            'View bottles currently ready for delivery.',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const RefilledBottlesScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  const _SectionLabel('MORE'),
+                  const SizedBox(height: AppSpacing.md),
+                  _CardGrid(
+                    children: [
+                      _DashboardCard(
+                        icon: Icons.qr_code_scanner,
+                        iconColor: const Color(0xFF0E7490),
+                        title: 'Dispensers',
+                        description: 'Scan dispenser returns and maintenance.',
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                DispenserScanScreen(account: account),
+                          ),
+                        ),
+                      ),
+                      _DashboardCard(
+                        icon: Icons.history_rounded,
+                        iconColor: const Color(0xFF6366F1),
+                        title: 'Refill History',
+                        description: 'View all previous refill records.',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const RefillHistoryScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                      _DashboardCard(
+                        icon: Icons.health_and_safety_outlined,
+                        iconColor: const Color(0xFFD97706),
+                        title: 'Bottle Condition',
+                        description: 'Scan damaged or retired bottles.',
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                BottleStateScanScreen(account: account),
+                          ),
+                        ),
+                      ),
+                      _DashboardCard(
+                        icon: Icons.qr_code_scanner_rounded,
+                        iconColor: const Color(0xFF059669),
+                        title: 'Bottle Registration',
+                        description:
+                            'Register bottles using their legacy QR codes.',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  BottleRegistrationScreen(account: account),
+                            ),
+                          );
+                        },
+                      ),
+                      _DashboardCard(
+                        icon: Icons.qr_code_scanner_rounded,
+                        iconColor: const Color(0xFF0E7490),
+                        title: 'Dispenser Registration',
+                        description:
+                            'Scan a dispenser QR code and enter its details.',
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                DispenserRegistrationScreen(account: account),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ]),
+              ),
             ),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-                Padding(
-                  padding: const EdgeInsets.only(
-                    left: 4.0,
-                    bottom: AppSpacing.md,
-                  ),
-                  child: Text(
-                    'Quick actions',
-                    style: AppTextStyles.title.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: const Color(0xFF1E293B),
-                      fontSize: 18,
-                    ),
-                  ),
-                ),
-
-                // --------------------------------------------------
-                // REFILL
-                // --------------------------------------------------
-                _DashboardCard(
-                  icon: Icons.water_drop_rounded,
-                  iconColor: const Color(0xFF0284C7),
-                  title: 'Refill',
-                  description: 'Scan and register a refilled bottle.',
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => RefillScreen(account: account),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: AppSpacing.md),
-                _DashboardCard(
-                  icon: Icons.qr_code_scanner,
-                  iconColor: const Color(0xFF0E7490),
-                  title: 'Dispensers',
-                  description: 'Scan dispenser returns and maintenance.',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => DispenserScanScreen(account: account),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(height: AppSpacing.md),
-
-                // --------------------------------------------------
-                // CURRENT REFILLED BOTTLES
-                // --------------------------------------------------
-                _DashboardCard(
-                  icon: Icons.format_list_bulleted_rounded,
-                  iconColor: const Color(0xFFD97706),
-                  title: 'Ready for Loading',
-                  description: 'View bottles currently ready for delivery.',
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const RefilledBottlesScreen(),
-                      ),
-                    );
-                  },
-                ),
-
-                const SizedBox(height: AppSpacing.md),
-
-                // --------------------------------------------------
-                // REFILL HISTORY
-                // --------------------------------------------------
-                _DashboardCard(
-                  icon: Icons.history_rounded,
-                  iconColor: const Color(0xFF6366F1),
-                  title: 'Refill History',
-                  description: 'View all previous refill records.',
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const RefillHistoryScreen(),
-                      ),
-                    );
-                  },
-                ),
-
-                const SizedBox(height: AppSpacing.md),
-
-                // --------------------------------------------------
-                // BOTTLE REGISTRATION
-                // --------------------------------------------------
-                _DashboardCard(
-                  icon: Icons.qr_code_scanner_rounded,
-                  iconColor: const Color(0xFF059669),
-                  title: 'Bottle Registration',
-                  description: 'Register bottles using their legacy QR codes.',
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) =>
-                            BottleRegistrationScreen(account: account),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: AppSpacing.md),
-                _DashboardCard(
-                  icon: Icons.qr_code_scanner_rounded,
-                  iconColor: const Color(0xFF0E7490),
-                  title: 'Dispenser Registration',
-                  description:
-                      'Scan a dispenser QR code and enter its details.',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          DispenserRegistrationScreen(account: account),
-                    ),
-                  ),
-                ),
-              ]),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-// ==================================================================
-// HERO HEADER
-// ==================================================================
-
 class _HeroHeader extends StatefulWidget {
   final String name;
+  final int accId;
   final VoidCallback onLogout;
-
-  const _HeroHeader({required this.name, required this.onLogout});
-
+  const _HeroHeader({
+    super.key,
+    required this.name,
+    required this.accId,
+    required this.onLogout,
+  });
   @override
   State<_HeroHeader> createState() => _HeroHeaderState();
 }
 
-class _HeroHeaderState extends State<_HeroHeader>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _waveController;
-
+class _HeroHeaderState extends State<_HeroHeader> with WidgetsBindingObserver {
+  late Future<Map<String, dynamic>> _summary;
   @override
   void initState() {
     super.initState();
-
-    _waveController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 3),
-    )..repeat();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
   }
 
   @override
   void dispose() {
-    _waveController?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_waveController == null) {
-      return const SizedBox.shrink();
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) setState(_load);
+  }
+
+  void refresh() {
+    if (mounted) setState(_load);
+  }
+
+  void _load() {
+    _summary = _fetch();
+  }
+
+  Future<Map<String, dynamic>> _fetch() async {
+    final response = await ApiService().dio.get(
+      'api/refill/dashboard_summary.php',
+      queryParameters: {'accId': widget.accId},
+    );
+    final body = response.data;
+    if (body is! Map || body['success'] != true || body['data'] is! Map) {
+      throw Exception('Unable to load summary');
     }
+    return Map<String, dynamic>.from(body['data'] as Map);
+  }
 
-    return AnimatedBuilder(
-      animation: _waveController!,
-      builder: (context, child) {
-        return Stack(
+  @override
+  Widget build(BuildContext context) => Container(
+    decoration: const BoxDecoration(
+      gradient: LinearGradient(
+        colors: AppColors.heroGradient,
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+      ),
+      borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
+    ),
+    child: SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSizes.screenPadding,
+          16,
+          AppSizes.screenPadding,
+          24,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // --------------------------------------------------
-            // BACKGROUND WAVE
-            // --------------------------------------------------
-
-            ClipPath(
-              clipper: DynamicWaveClipper(
-                animationValue: _waveController!.value,
-                waveFrequency: 1.2,
-                waveHeight: 16.0,
-                phaseOffset: 0.5,
-              ),
-              child: Container(
-                height: 310,
-                color: const Color(0xFF0284C7).withValues(alpha: 0.35),
-              ),
-            ),
-
-            // --------------------------------------------------
-            // FOREGROUND WAVE
-            // --------------------------------------------------
-            ClipPath(
-              clipper: DynamicWaveClipper(
-                animationValue: _waveController!.value,
-                waveFrequency: 1.0,
-                waveHeight: 20.0,
-                phaseOffset: 0.0,
-              ),
-              child: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: AppColors.heroGradient,
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
+            Row(
+              children: [
+                Container(
+                  width: 78,
+                  height: 78,
+                  padding: const EdgeInsets.all(3),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  child: ClipOval(
+                    child: Image.asset(
+                      'assets/images/logo.png',
+                      fit: BoxFit.cover,
+                    ),
                   ),
                 ),
-                child: SafeArea(
-                  bottom: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSizes.screenPadding,
-                      AppSpacing.sm,
-                      AppSizes.screenPadding,
-                      AppSpacing.xl * 2.5,
-                    ),
-                    child: Column(
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.headline.copyWith(
+                          color: Colors.white,
+                          fontSize: 19,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(
+                            AppSizes.radiusPill,
+                          ),
+                        ),
+                        child: const Text(
+                          'Station Worker',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: widget.onLogout,
+                  tooltip: 'Logout',
+                  icon: const Icon(Icons.logout_rounded, color: Colors.white),
+                ),
+              ],
+            ),
+            const SizedBox(height: 22),
+            const Text(
+              'YOUR SUMMARY',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+                letterSpacing: 0.6,
+              ),
+            ),
+            const SizedBox(height: 8),
+            FutureBuilder<Map<String, dynamic>>(
+              future: _summary,
+              builder: (context, snapshot) {
+                final data = snapshot.data;
+                final pending =
+                    snapshot.connectionState != ConnectionState.done;
+                String value(String key) => pending
+                    ? '...'
+                    : data == null
+                    ? '-'
+                    : data[key].toString();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // --------------------------------------------------
-                        // LOGOUT
-                        // --------------------------------------------------
-
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: IconButton(
-                            style: IconButton.styleFrom(
-                              backgroundColor: Colors.white.withValues(
-                                alpha: 0.18,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            icon: const Icon(
-                              Icons.logout_rounded,
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                            tooltip: 'Logout',
-                            onPressed: widget.onLogout,
+                        Expanded(
+                          child: _SummaryCard(
+                            label: 'Ready for loading',
+                            icon: Icons.format_list_bulleted_rounded,
+                            value: value('ready'),
                           ),
                         ),
-
-                        const SizedBox(height: 4),
-
-                        // --------------------------------------------------
-                        // LOGO
-                        // --------------------------------------------------
-                        Container(
-                          width: 88,
-                          height: 88,
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.22),
-                                blurRadius: 18,
-                                offset: const Offset(0, 8),
-                              ),
-                            ],
-                          ),
-                          child: ClipOval(
-                            child: Image.asset(
-                              'assets/images/logo.png',
-                              fit: BoxFit.cover,
-                            ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _SummaryCard(
+                            label: 'Refilled today',
+                            icon: Icons.water_drop_outlined,
+                            value: value('refilledToday'),
                           ),
                         ),
-
-                        const SizedBox(height: AppSpacing.md),
-
-                        // --------------------------------------------------
-                        // WELCOME
-                        // --------------------------------------------------
-                        Text(
-                          'Welcome, ${widget.name}',
-                          style: AppTextStyles.headline.copyWith(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-
-                        const SizedBox(height: 8),
-
-                        // --------------------------------------------------
-                        // ROLE
-                        // --------------------------------------------------
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.2),
-                            borderRadius: BorderRadius.circular(
-                              AppSizes.radiusPill,
-                            ),
-                          ),
-                          child: Text(
-                            'Station Worker',
-                            style: AppTextStyles.label.copyWith(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.5,
-                            ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _SummaryCard(
+                            label: 'Registered today',
+                            icon: Icons.qr_code_scanner_rounded,
+                            value: value('registeredToday'),
                           ),
                         ),
                       ],
                     ),
-                  ),
-                ),
-              ),
+                    if (snapshot.hasError)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text(
+                          'Unable to load summary. Pull down to retry.',
+                          style: TextStyle(color: Colors.white, fontSize: 12),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
           ],
-        );
-      },
-    );
-  }
+        ),
+      ),
+    ),
+  );
 }
-
-// ==================================================================
-// WAVE CLIPPER
-// ==================================================================
-
-class DynamicWaveClipper extends CustomClipper<Path> {
-  final double animationValue;
-  final double waveFrequency;
-  final double waveHeight;
-  final double phaseOffset;
-
-  DynamicWaveClipper({
-    required this.animationValue,
-    this.waveFrequency = 1.0,
-    this.waveHeight = 20.0,
-    this.phaseOffset = 0.0,
-  });
-
-  @override
-  Path getClip(Size size) {
-    final path = Path();
-
-    path.lineTo(0, size.height - 35);
-
-    for (double i = 0; i <= size.width; i++) {
-      final double relativeX = i / size.width;
-
-      final double y =
-          size.height -
-          35 +
-          math.sin(
-                (relativeX * waveFrequency * 2 * math.pi) +
-                    (animationValue * 2 * math.pi) +
-                    phaseOffset,
-              ) *
-              waveHeight;
-
-      path.lineTo(i, y);
-    }
-
-    path.lineTo(size.width, 0);
-
-    path.close();
-
-    return path;
-  }
-
-  @override
-  bool shouldReclip(covariant DynamicWaveClipper oldDelegate) {
-    return true;
-  }
-}
-
-// ==================================================================
-// DASHBOARD CARD
-// ==================================================================
 
 class _DashboardCard extends StatelessWidget {
   final IconData icon;
@@ -522,74 +485,147 @@ class _DashboardCard extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(18),
           child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Row(
-              children: [
-                // --------------------------------------------------
-                // ICON
-                // --------------------------------------------------
-
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: iconColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(icon, color: iconColor, size: 26),
-                ),
-
-                const SizedBox(width: AppSpacing.md),
-
-                // --------------------------------------------------
-                // TEXT
-                // --------------------------------------------------
-                Expanded(
+            padding: const EdgeInsets.all(12.0),
+            child: LayoutBuilder(
+              builder: (context, constraints) => FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: constraints.maxWidth,
                   child: Column(
-                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        title,
-                        style: AppTextStyles.dashboardTitle.copyWith(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 16,
-                          color: const Color(0xFF1E293B),
+                      // Highlighted Container Icon
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: iconColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        child: Icon(icon, color: iconColor, size: 26),
                       ),
 
-                      const SizedBox(height: 4),
+                      const SizedBox(height: AppSpacing.sm),
 
-                      Text(
-                        description,
-                        style: AppTextStyles.dashboardDescription.copyWith(
-                          fontSize: 13,
-                          height: 1.3,
-                          color: const Color(0xFF64748B),
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyles.dashboardTitle.copyWith(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                              color: const Color(0xFF1E293B),
+                            ),
+                          ),
+
+                          const SizedBox(height: 4),
+
+                          Text(
+                            description,
+                            style: AppTextStyles.dashboardDescription.copyWith(
+                              fontSize: 13,
+                              height: 1.3,
+                              color: const Color(0xFF64748B),
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-
-                const SizedBox(width: AppSpacing.sm),
-
-                // --------------------------------------------------
-                // CHEVRON
-                // --------------------------------------------------
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  size: 20,
-                  color: Color(0xFF64748B),
-                ),
-              ],
+              ),
             ),
           ),
         ),
       ),
     );
   }
+}
+
+class _SectionLabel extends StatelessWidget {
+  final String text;
+  const _SectionLabel(this.text);
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    style: AppTextStyles.title.copyWith(
+      fontWeight: FontWeight.bold,
+      color: const Color(0xFF1E293B),
+      fontSize: 16,
+    ),
+  );
+}
+
+class _CardGrid extends StatelessWidget {
+  final List<Widget> children;
+  const _CardGrid({required this.children});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final width = (constraints.maxWidth - AppSpacing.md) / 2;
+      return Wrap(
+        spacing: AppSpacing.md,
+        runSpacing: AppSpacing.md,
+        children: [
+          for (final child in children)
+            SizedBox(width: width, height: width, child: child),
+        ],
+      );
+    },
+  );
+}
+
+class _SummaryCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  const _SummaryCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
+  @override
+  Widget build(BuildContext context) => Container(
+    constraints: const BoxConstraints(minHeight: 105),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: 0.2),
+      borderRadius: BorderRadius.circular(AppSizes.radiusMd),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: Colors.white, size: 18),
+        const SizedBox(height: 6),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 16,
+            height: 1.2,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          label,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            height: 1.2,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    ),
+  );
 }

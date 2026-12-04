@@ -29,7 +29,9 @@ void main() {
                   },
                 ],
                 'quantity': 4,
-                'total': 140,
+                'bottleSubtotal': 140,
+                'deliveryFee': 25,
+                'total': 165,
                 'billableAmount': 140,
                 'paidAmount': 140,
                 'outstandingAmount': 0,
@@ -48,5 +50,9 @@ void main() {
     expect(find.byType(Image), findsNothing);
     expect(find.textContaining('Payments'), findsNothing);
     expect(find.text('CASH'), findsNothing);
+    expect(find.text('Bottle subtotal'), findsOneWidget);
+    expect(find.text('Delivery fee'), findsOneWidget);
+    expect(find.text('\u20b125.00'), findsOneWidget);
+    expect(find.text('\u20b1165.00'), findsOneWidget);
   });
 }

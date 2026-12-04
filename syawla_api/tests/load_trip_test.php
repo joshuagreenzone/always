@@ -27,7 +27,7 @@ try {
         $event->execute([$ids[$i], $rider, 'REFILL_SCAN']);
     }
     $context = getLoadContext($db, $rider);
-    $first = saveVehicleBatch($db, $rider, 'LOAD', array_slice($numbers, 0, 3), [], $context, "$token-first-load");
+    $first = saveVehicleBatch($db, $rider, 'LOAD', array_slice($numbers, 0, 2), [], $context, "$token-first-load");
     tripCheck($first['tripNumber'] === 1 && $first['carriedCount'] === 0, 'First trip numbering failed.');
     tripCheck($first['batchCode'] === DateTimeImmutable::createFromFormat('!Y-m-d', loadTripDate($db))->format('mdy') . '-1', 'Trip format/date incorrect.');
     $db->prepare("INSERT INTO accounts (AccName, AccEmail, AccUsername, AccPassword) VALUES ('Other trip rider', ?, ?, 'test-only')")
@@ -36,10 +36,16 @@ try {
     $db->prepare("INSERT INTO account_roles VALUES (?, 'RIDER')")->execute([$otherRider]);
     tripCheck(nextLoadTrip($db, $otherRider)[1] === 1, 'Daily numbering must be independent for each rider.');
     tripReject(fn() => saveVehicleBatch($db, $otherRider, 'LOAD', [$numbers[0]], [], getLoadContext($db, $otherRider), "$token-wrong-rider"));
-    $retry = saveVehicleBatch($db, $rider, 'LOAD', array_slice($numbers, 0, 3), [], $context, "$token-first-load");
+    $retry = saveVehicleBatch($db, $rider, 'LOAD', array_slice($numbers, 0, 2), [], $context, "$token-first-load");
     tripCheck($retry == $first, 'Network retry created a different trip.');
     tripReject(fn() => saveVehicleBatch($db, $rider, 'LOAD', [$numbers[0]], [], $context, "$token-first-load"));
+    $appendContext = getLoadContext($db, $rider);
+    $append = saveVehicleBatch($db, $rider, 'LOAD', [$numbers[2]], [], $appendContext, "$token-append-load", $first['batchId']);
+    tripCheck($append['batchId'] === $first['batchId'] && $append['newCount'] === 1, 'Appending must reuse the open trip.');
+    tripCheck(saveVehicleBatch($db, $rider, 'LOAD', [$numbers[2]], [], $appendContext, "$token-append-load", $first['batchId']) == $append, 'Append retry changed result.');
     $event->execute([$ids[0], $rider, 'DELIVERY_SCAN']);
+    tripCheck(openLoadTrip($db, $rider) === null, 'Delivery must close the batch.');
+    tripReject(fn() => saveVehicleBatch($db, $rider, 'LOAD', [$numbers[3]], [], getLoadContext($db, $rider), "$token-closed-append", $first['batchId']));
     $context = getLoadContext($db, $rider);
     tripCheck(count($context['bottles']) === 2, 'Delivered bottle included in carry-over.');
     tripReject(fn() => saveVehicleBatch($db, $rider, 'LOAD', [$numbers[1]], [], $context, "$token-missing-carry"));
@@ -58,10 +64,12 @@ try {
     $event->execute([$ids[1], $rider, 'DELIVERY_SCAN']);
     tripReject(fn() => saveVehicleBatch($db, $rider, 'LOAD', array_slice($numbers, 1), [], $context, "$token-stale-delivery"));
     $db->exec('ROLLBACK TO SAVEPOINT before_delivery');
-    $third = saveVehicleBatch($db, $rider, 'LOAD', array_slice($numbers, 1), [], $context, "$token-carry-only");
-    tripCheck($third['tripNumber'] === 3 && $third['newCount'] === 0 && $third['carriedCount'] === 3, 'Carry-only trip failed.');
+    $event->execute([$ids[1], $rider, 'DELIVERY_SCAN']);
+    $context = getLoadContext($db, $rider);
+    $third = saveVehicleBatch($db, $rider, 'LOAD', array_slice($numbers, 2), [], $context, "$token-carry-only");
+    tripCheck($third['tripNumber'] === 3 && $third['newCount'] === 0 && $third['carriedCount'] === 2, 'Carry-only trip failed.');
     $stmt = $db->prepare('SELECT SourceBatchID FROM vehicle_bottle_scan WHERE BatchID = ? AND BottleID = ?');
-    $stmt->execute([$third['batchId'], $ids[1]]);
+    $stmt->execute([$third['batchId'], $ids[2]]);
     tripCheck((int) $stmt->fetchColumn() === $second['batchId'], 'Repeated carry did not point to immediately previous batch.');
     tripCheck(riderLoadTrips($db, $rider)['tripsToday'] === 3, 'Retries/rejections inflated daily trip count.');
     // Midnight in Taipei: date must use UTC+8 even if server timezone changes.

@@ -4,6 +4,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:syawla/screens/rider/receipt_acknowledgement_screen.dart';
 
 void main() {
+  testWidgets(
+    'delivery acknowledgement does not load or show a receipt before saving',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ReceiptAcknowledgementScreen(
+            accId: 1,
+            orderId: 123,
+            bottleCount: 2,
+            pickup: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('View receipt'), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.textContaining('Unable to load receipt'), findsNothing);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.text('Skip acknowledgement'), findsOneWidget);
+    },
+  );
   testWidgets('orientation choices preserve the receiver and signature', (
     tester,
   ) async {
@@ -28,6 +49,7 @@ void main() {
         home: ReceiptAcknowledgementScreen(
           accId: 1,
           riderName: 'Juan Cruz',
+          initialReceiverName: 'Customer name',
           orderId: 0,
           bottleCount: 2,
           pickup: true,
@@ -35,6 +57,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Customer name',
+    );
     await tester.enterText(find.byType(TextField), 'Receiver');
     await tester.pumpAndSettle();
     expect(
@@ -44,6 +70,8 @@ void main() {
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
     expect(find.byTooltip('Signature orientation'), findsNothing);
+    await tester.ensureVisible(find.text('Add signature'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Add signature'));
     await tester.pumpAndSettle();
     final canvas = find.byWidgetPredicate(

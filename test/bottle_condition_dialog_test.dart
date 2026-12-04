@@ -115,7 +115,28 @@ void main() {
           ],
         ),
       );
-      await _openScannerCheck(tester, service, (_) {});
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  builder: (_) => BottleConditionDialog(
+                    bottle: service.bottle!,
+                    accId: 2,
+                    service: service,
+                  ),
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
       expect(
         tester
             .widget<CheckboxListTile>(
@@ -193,8 +214,6 @@ void main() {
         (value) => result = value,
         pickup: true,
       );
-      await tester.tap(find.text('Pick Up Damaged Bottle'));
-      await tester.pumpAndSettle();
       expect(result, true);
       expect(service.updates, 0);
       expect(service.bottle!.condition, 'DAMAGED');
@@ -261,7 +280,7 @@ void main() {
     await _openScannerCheck(tester, service, (value) => result = value);
     expect(result, true);
   });
-  for (final state in ['MISSING', 'DAMAGED']) {
+  for (final state in ['MISSING', 'RETIRED']) {
     testWidgets('$state bottle prompts and cannot save without a note', (
       tester,
     ) async {
@@ -319,7 +338,7 @@ void main() {
   });
 
   testWidgets(
-    'Changing missing to damaged saves the state and skips the scan',
+    'Changing missing to damaged saves the state and accepts the scan',
     (tester) async {
       final service = _ConditionService(
         const BottleCondition(bottleNumber: 'RG-0001', condition: 'MISSING'),
@@ -334,7 +353,7 @@ void main() {
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
       expect(service.lastCondition, 'DAMAGED');
-      expect(result, false);
+      expect(result, true);
     },
   );
 
@@ -342,7 +361,7 @@ void main() {
     'Failed update keeps the dialog open and does not accept the scan',
     (tester) async {
       final service = _ConditionService(
-        const BottleCondition(bottleNumber: 'RG-0001', condition: 'DAMAGED'),
+        const BottleCondition(bottleNumber: 'RG-0001', condition: 'RETIRED'),
       )..error = Exception('The bottle state changed. Scan it again.');
       bool? result;
       await _openScannerCheck(tester, service, (value) => result = value);

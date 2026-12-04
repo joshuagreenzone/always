@@ -57,9 +57,9 @@ try {
     if ($results[0]['status'] !== 'saved' || $results[0] !== $results[1]) throw new RuntimeException('Concurrent retry did not return the same batch.');
     $results = parallelLoads($rider, $number, ["$token-new-one", "$token-new-two"], getLoadContext($db, $rider));
     $statuses = array_column($results, 'status'); sort($statuses);
-    if ($statuses !== ['conflict', 'saved']) throw new RuntimeException('Concurrent stale confirmation was not rejected.');
-    if (riderLoadTrips($db, $rider)['tripsToday'] !== 2) throw new RuntimeException('Concurrency inflated trip count.');
-    echo "Concurrent trip tests passed: identical requests share one trip; competing new trips require reconfirmation.\n";
+    if ($statuses !== ['conflict', 'conflict']) throw new RuntimeException('An open trip must not be replaced by a new trip.');
+    if (riderLoadTrips($db, $rider)['tripsToday'] !== 1) throw new RuntimeException('Concurrency inflated trip count.');
+    echo "Concurrent trip tests passed: identical requests share one trip; an open trip cannot be replaced.\n";
 } finally {
     if ($bottle) {
         $db->prepare('DELETE FROM vehicle_bottle_scan WHERE BottleID = ?')->execute([$bottle]);
@@ -71,6 +71,7 @@ try {
         $db->prepare('DELETE FROM bottles WHERE BottleID = ?')->execute([$bottle]);
     }
     if ($rider) {
+        $db->prepare('DELETE FROM vehicle_load_request WHERE AccID = ?')->execute([$rider]);
         $db->prepare('DELETE FROM vehicle_scan_batch WHERE AccID = ?')->execute([$rider]);
         $db->prepare('DELETE FROM account_roles WHERE AccID = ?')->execute([$rider]);
         $db->prepare('DELETE FROM accounts WHERE AccID = ?')->execute([$rider]);

@@ -1,3 +1,4 @@
+import '../../widgets/common/skeleton.dart';
 import 'receipt_acknowledgement_screen.dart';
 
 import 'dart:io';
@@ -54,6 +55,7 @@ class PickupScanScreen extends StatefulWidget {
   final ScanLookupService? lookupService;
   final BatchScanLocation? batchLocation;
   final BottleService? bottleService;
+  final MobileScannerController? scannerController;
 
   const PickupScanScreen({
     super.key,
@@ -63,6 +65,7 @@ class PickupScanScreen extends StatefulWidget {
     this.lookupService,
     this.batchLocation,
     this.bottleService,
+    this.scannerController,
   });
 
   @override
@@ -70,7 +73,8 @@ class PickupScanScreen extends StatefulWidget {
 }
 
 class _PickupScanScreenState extends State<PickupScanScreen> {
-  final MobileScannerController _scannerController =
+  late final MobileScannerController _scannerController =
+      widget.scannerController ??
       createBottleScannerController(autoStart: false);
   late final RiderService _riderService = widget.riderService ?? RiderService();
   PickupOrder? _order;
@@ -173,7 +177,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
   Widget _assignedDeliveries() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (_loadingAssigned) const LinearProgressIndicator(),
+      if (_loadingAssigned) const Skeleton(height: 8),
       if (_assignedError != null)
         RiderScanCard(
           children: [
@@ -554,6 +558,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
           _scanSuccess = false;
           _scanMessage = 'Bottle not added';
         });
+        await _pauseScanner();
         return;
       }
 
@@ -582,6 +587,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
         _scanSuccess = true;
         _scanMessage = 'Scanned\n$bottleNumber';
       });
+      if (_remainingBottleCount <= 0) await _pauseScanner();
       if (firstScan && matched != null) _loadBalance();
     } catch (e) {
       if (mounted) {
@@ -589,6 +595,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
           _scanSuccess = false;
           _scanMessage = e.toString().replaceFirst('Exception: ', '');
         });
+        await _pauseScanner();
       }
     } finally {
       if (mounted) setState(() => _isProcessing = false);
@@ -614,6 +621,8 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
     if (_scannedBottles.isEmpty || _isProcessing) return;
 
     setState(() => _isProcessing = true);
+    await _pauseScanner();
+    if (!mounted) return;
     try {
       final details = await prepareUnregisteredBatch(
         context: context,
@@ -667,10 +676,39 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
 
     if (confirmed != true || !mounted) return;
 
+    if (_order != null) {
+      try {
+        final currentOrder = await _riderService.getOrderDetails(
+          orderId: _order!.orderId,
+          accId: widget.account.accId,
+        );
+        if (!mounted) return;
+        final balance = currentOrder.outstandingAmount;
+        if (balance == null || !balance.isFinite || balance < 0) {
+          throw Exception(
+            'Remaining balance is unavailable. Please try again.',
+          );
+        }
+        if (balance > 0) {
+          await _showPaymentDialog(balance);
+          if (!mounted) return;
+        }
+      } catch (error) {
+        if (mounted) {
+          await _showMessage(
+            'Unable to Load Payment',
+            error.toString().replaceFirst('Exception: ', ''),
+          );
+        }
+        return;
+      }
+    }
+    if (!mounted) return;
     final acknowledgement = await Navigator.push<Map<String, dynamic>>(
       context,
       MaterialPageRoute(
         builder: (_) => ReceiptAcknowledgementScreen(
+          initialReceiverName: _order?.customerName ?? '',
           riderName: widget.account.accName,
           accId: widget.account.accId,
           orderId: _order?.orderId ?? 0,
@@ -679,7 +717,9 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
         ),
       ),
     );
-    if (acknowledgement == null || !mounted) return;
+    if (!mounted) return;
+    // A null result means the rider skipped the optional acknowledgement.
+    final acknowledgementData = acknowledgement ?? <String, dynamic>{};
     setState(() {
       _isProcessing = true;
     });
@@ -690,7 +730,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
 
     try {
       final result = await _riderService.completePickup(
-        acknowledgement: acknowledgement,
+        acknowledgement: acknowledgementData,
         accId: widget.account.accId,
         orderId: _order?.orderId ?? 0,
         deliveryId: _order?.deliveryId ?? 0,
@@ -741,11 +781,6 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
         fallback: delivered - pickedUp,
       );
 
-      final paymentStatus =
-          result['paymentStatus']?.toString().toUpperCase() ?? 'UNPAID';
-
-      final outstandingAmount = _toDouble(result['outstandingAmount']);
-
       _alreadyPickedUpCount = pickedUp;
       _scannedBottles.clear();
       _batchLocation.clear();
@@ -769,26 +804,6 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
 
       if (!mounted) return;
 
-      if ((paymentStatus == 'UNPAID' || paymentStatus == 'PARTIALLY_PAID') &&
-          outstandingAmount > 0) {
-        final paymentMade = await _showPaymentDialog(outstandingAmount);
-
-        if (!mounted) return;
-
-        if (paymentMade) {
-          Navigator.pop(context, true);
-          return;
-        }
-
-        await _showMessage(
-          'Payment Not Collected',
-          'The pickup was completed successfully.\n\n'
-              'Outstanding balance: â‚±${outstandingAmount.toStringAsFixed(2)}',
-        );
-      }
-
-      if (!mounted) return;
-
       Navigator.pop(context, true);
     } catch (e) {
       if (!mounted) return;
@@ -806,9 +821,11 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
 
       if (!mounted) return;
 
-      if (_scannedBottles.isNotEmpty) {
-        await _scannerController.start();
-      }
+      setState(() {
+        _scanSuccess = false;
+        _scanMessage = message;
+      });
+      await _pauseScanner();
     }
   }
 
@@ -870,7 +887,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'â‚±${outstandingAmount.toStringAsFixed(2)}',
+                      '\u20B1${outstandingAmount.toStringAsFixed(2)}',
                       style: AppTextStyles.dashboardTitle,
                     ),
                     const SizedBox(height: 16),
@@ -881,7 +898,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
                       ),
                       decoration: const InputDecoration(
                         labelText: 'Payment Amount',
-                        prefixText: 'â‚± ',
+                        prefixText: '\u20B1 ',
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -964,7 +981,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
-                                  'Payment cannot exceed â‚±${outstandingAmount.toStringAsFixed(2)}.',
+                                  'Payment cannot exceed \u20B1${outstandingAmount.toStringAsFixed(2)}.',
                                 ),
                               ),
                             );
@@ -1019,7 +1036,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
                       ? const SizedBox(
                           width: 18,
                           height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                          child: Skeleton(strokeWidth: 2),
                         )
                       : const Text('Receive Payment'),
                 ),
@@ -1141,13 +1158,9 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
     return int.tryParse(value.toString()) ?? fallback;
   }
 
-  double _toDouble(dynamic value) {
-    if (value == null) return 0;
-    return double.tryParse(value.toString()) ?? 0;
-  }
-
   Future<void> _toggleCamera() async {
     if (_isProcessing) return;
+    if (!_camera && _remainingBottleCount <= 0) return;
     setState(() => _camera = !_camera);
     try {
       if (_camera) {
@@ -1166,6 +1179,13 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
         });
       }
     }
+  }
+
+  Future<void> _pauseScanner() async {
+    if (mounted) setState(() => _camera = false);
+    try {
+      await _scannerController.stop();
+    } catch (_) {}
   }
 
   Future<void> _enterNumber() async {
@@ -1309,54 +1329,33 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
                             radius: .9,
                           ),
                         ),
-                        child: _camera
-                            ? SizedBox(
-                                height: 260,
-                                child: BottleScannerView(
-                                  controller: _scannerController,
-                                  onDetect: _handleScan,
-                                  enabled: !busy && _remainingBottleCount > 0,
-                                  busy: busy,
-                                  message: _scanMessage,
-                                  success: _scanSuccess,
-                                ),
-                              )
-                            : InkWell(
-                                onTap: busy ? null : _toggleCamera,
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    vertical: 28,
-                                    horizontal: 16,
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      Icon(
-                                        Icons.qr_code_scanner,
-                                        color: Color(0xFF99EAFF),
-                                        size: 64,
-                                      ),
-                                      SizedBox(height: 18),
-                                      Text(
-                                        'Start Scanning',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 16,
-                                        ),
-                                      ),
-                                      SizedBox(height: 5),
-                                      Text(
-                                        'Scan a bottle to find its pickup order',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          color: Color(0xFFB8D6E5),
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
+                        child: SizedBox(
+                          height: 260,
+                          child: BottleScannerView(
+                            controller: _scannerController,
+                            onDetect: _handleScan,
+                            enabled:
+                                !busy && _camera && _remainingBottleCount > 0,
+                            busy: busy,
+                            message: _scanMessage,
+                            success: _scanSuccess,
+                            paused: !_camera || _remainingBottleCount <= 0,
+                            pausedTitle: _remainingBottleCount <= 0
+                                ? 'All bottles scanned'
+                                : 'Scanner paused',
+                            pausedMessage: !_scanSuccess
+                                ? _scanMessage
+                                : _remainingBottleCount <= 0
+                                ? 'Remove a bottle from the list to scan a replacement.'
+                                : 'Scan a bottle to find its pickup order.',
+                            resumeLabel: _scannedBottles.isEmpty && _scanSuccess
+                                ? 'Start Scanning'
+                                : 'Open scanner',
+                            onResume: busy || _remainingBottleCount <= 0
+                                ? null
+                                : _toggleCamera,
+                          ),
+                        ),
                       ),
                       Wrap(
                         alignment: WrapAlignment.center,
@@ -1367,13 +1366,15 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
                               child: const Text('Stop Camera'),
                             ),
                           TextButton.icon(
-                            onPressed: busy ? null : _enterNumber,
+                            onPressed: busy || _remainingBottleCount <= 0
+                                ? null
+                                : _enterNumber,
                             icon: const Icon(Icons.keyboard_outlined, size: 18),
                             label: const Text('Enter Bottle Number'),
                           ),
                         ],
                       ),
-                      if (_scanMessage != null)
+                      if (_scanMessage != null && (_camera || _scanSuccess))
                         Padding(
                           padding: const EdgeInsets.only(bottom: 12),
                           child: Text(

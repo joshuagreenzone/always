@@ -5,6 +5,8 @@ import '../../services/refill_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_sizes.dart';
 import '../../theme/app_spacing.dart';
+import '../../widgets/common/refill_filters.dart';
+import '../../widgets/common/skeleton.dart';
 
 class RefilledBottlesScreen extends StatefulWidget {
   const RefilledBottlesScreen({super.key});
@@ -20,6 +22,8 @@ class _RefilledBottlesScreenState extends State<RefilledBottlesScreen> {
 
   bool _isLoading = true;
   String? _errorMessage;
+  String? _filterType;
+  DateTime? _filterDate;
 
   @override
   void initState() {
@@ -40,6 +44,10 @@ class _RefilledBottlesScreenState extends State<RefilledBottlesScreen> {
 
       setState(() {
         _refills = refills;
+        if (_filterType != null &&
+            !refills.any((item) => item.bottleType == _filterType)) {
+          _filterType = null;
+        }
         _isLoading = false;
       });
     } catch (e) {
@@ -101,9 +109,7 @@ class _RefilledBottlesScreenState extends State<RefilledBottlesScreen> {
 
   Widget _buildBody() {
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(color: Color(0xFF0284C7)),
-      );
+      return const SkeletonList();
     }
 
     if (_errorMessage != null) {
@@ -114,24 +120,45 @@ class _RefilledBottlesScreenState extends State<RefilledBottlesScreen> {
       return _buildEmpty();
     }
 
-    return RefreshIndicator(
-      color: const Color(0xFF0284C7),
-      onRefresh: _loadRefills,
-      child: ListView.separated(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(AppSizes.screenPadding),
-        itemCount: _refills.length,
-        separatorBuilder: (context, index) =>
-            const SizedBox(height: AppSpacing.sm),
-        itemBuilder: (context, index) {
-          final refill = _refills[index];
-
-          return _RefillCard(
-            refill: refill,
-            formattedDate: _formatDate(refill.refillDateTime),
-          );
-        },
-      ),
+    final filtered = RefillFilters.apply(_refills, _filterType, _filterDate);
+    return Column(
+      children: [
+        RefillFilters(
+          refills: _refills,
+          type: _filterType,
+          date: _filterDate,
+          onTypeChanged: (value) => setState(() => _filterType = value),
+          onDateChanged: (value) => setState(() => _filterDate = value),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            color: const Color(0xFF0284C7),
+            onRefresh: _loadRefills,
+            child: filtered.isEmpty
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    children: const [
+                      SizedBox(height: 80),
+                      Center(child: Text('No bottles match these filters.')),
+                    ],
+                  )
+                : ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(AppSizes.screenPadding),
+                    itemCount: filtered.length,
+                    separatorBuilder: (context, index) =>
+                        const SizedBox(height: AppSpacing.sm),
+                    itemBuilder: (context, index) {
+                      final refill = filtered[index];
+                      return _RefillCard(
+                        refill: refill,
+                        formattedDate: _formatDate(refill.refillDateTime),
+                      );
+                    },
+                  ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -308,7 +335,10 @@ class _RefillCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: style.color.withValues(alpha: 0.35), width: 1.5),
+        border: Border.all(
+          color: style.color.withValues(alpha: 0.35),
+          width: 1.5,
+        ),
         boxShadow: [
           BoxShadow(
             color: style.color.withValues(alpha: 0.12),

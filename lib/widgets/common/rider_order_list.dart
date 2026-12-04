@@ -1,3 +1,5 @@
+import 'skeleton.dart';
+
 import 'package:flutter/material.dart';
 
 const riderOrderBlue = Color(0xFF087DA9);
@@ -6,6 +8,9 @@ class RiderOrderList extends StatelessWidget {
   final String title;
   final String summary;
   final int count;
+  final String countLabel;
+  final Widget? searchField;
+  final Widget? filters;
   final bool loading;
   final String? error;
   final String emptyMessage;
@@ -17,6 +22,9 @@ class RiderOrderList extends StatelessWidget {
     required this.title,
     required this.summary,
     required this.count,
+    this.countLabel = 'order',
+    this.searchField,
+    this.filters,
     required this.loading,
     required this.error,
     required this.emptyMessage,
@@ -100,11 +108,15 @@ class RiderOrderList extends StatelessWidget {
             ],
           ),
         ),
+        if (searchField != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+            child: searchField!,
+          ),
+        ?filters,
         Expanded(
           child: loading
-              ? const Center(
-                  child: CircularProgressIndicator(color: riderOrderBlue),
-                )
+              ? const SkeletonList()
               : RefreshIndicator(
                   onRefresh: onRefresh,
                   child: ListView(
@@ -159,7 +171,7 @@ class RiderOrderList extends StatelessWidget {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              '$count ${count == 1 ? 'order' : 'orders'}',
+                              '$count $countLabel${count == 1 ? '' : 's'}',
                               style: const TextStyle(
                                 color: riderOrderBlue,
                                 fontSize: 12,

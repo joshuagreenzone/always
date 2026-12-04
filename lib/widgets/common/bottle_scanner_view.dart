@@ -1,3 +1,4 @@
+import 'skeleton.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -23,6 +24,11 @@ class BottleScannerView extends StatefulWidget {
   final bool busy;
   final String? message;
   final bool success;
+  final bool paused;
+  final String? pausedTitle;
+  final String? pausedMessage;
+  final String resumeLabel;
+  final VoidCallback? onResume;
 
   const BottleScannerView({
     super.key,
@@ -32,6 +38,11 @@ class BottleScannerView extends StatefulWidget {
     this.busy = false,
     this.message,
     this.success = true,
+    this.paused = false,
+    this.pausedTitle,
+    this.pausedMessage,
+    this.resumeLabel = 'Open scanner',
+    this.onResume,
   });
 
   @override
@@ -42,9 +53,53 @@ class _BottleScannerViewState extends State<BottleScannerView> {
   bool _processing = false;
   String? _lastValue;
   DateTime? _lastScan;
+  bool _restarting = false;
+  String? _cameraError;
+
+  Future<void> _restart() async {
+    if (_restarting || widget.paused) return;
+    setState(() {
+      _restarting = true;
+      _cameraError = null;
+      _lastValue = null;
+      _lastScan = null;
+    });
+    try {
+      await widget.controller.stop();
+      if (mounted && !widget.paused) await widget.controller.start();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _cameraError = 'Unable to start the camera. Check camera permissions and try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _restarting = false);
+    }
+  }
+
+  Future<void> _scanFailed() async {
+    if (!mounted) return;
+    setState(
+      () => _cameraError = 'Scanning stopped unexpectedly. Tap Try Again to reopen the camera. Your scanned bottles are kept.',
+    );
+    try {
+      await widget.controller.stop();
+    } catch (_) {}
+  }
+
+  @override
+  void didUpdateWidget(covariant BottleScannerView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.paused && !widget.paused) {
+      _lastValue = null;
+      _lastScan = null;
+      _cameraError = null;
+    }
+  }
 
   Future<void> _detect(BarcodeCapture capture) async {
-    if (_processing || widget.busy || !widget.enabled) return;
+    if (_processing || widget.busy || !widget.enabled || widget.paused) return;
     for (final barcode in capture.barcodes) {
       final value = barcode.rawValue?.trim();
       if (barcode.format != BarcodeFormat.qrCode ||
@@ -65,6 +120,8 @@ class _BottleScannerViewState extends State<BottleScannerView> {
         unawaited(HapticFeedback.mediumImpact().catchError((Object _) {}));
         if (!mounted) return;
         await widget.onDetect(BarcodeCapture(barcodes: [barcode]));
+      } catch (_) {
+        await _scanFailed();
       } finally {
         if (mounted) setState(() => _processing = false);
       }
@@ -73,163 +130,249 @@ class _BottleScannerViewState extends State<BottleScannerView> {
   }
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: Colors.black,
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        final frameSize = math.min(
-          220.0,
-          math.max(
-            80.0,
-            math.min(constraints.maxWidth - 48, constraints.maxHeight - 150),
-          ),
-        );
-        final busy = widget.busy || _processing;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            MobileScanner(
-              controller: widget.controller,
-              onDetect: _detect,
-              errorBuilder: (context, error) => Center(
-                child: SingleChildScrollView(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.camera_alt_outlined,
-                          color: Colors.white,
-                          size: 40,
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Unable to access the camera.\nCheck camera permissions and try again.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.white),
-                        ),
-                        TextButton.icon(
-                          onPressed: () async {
-                            try {
-                              await widget.controller.start();
-                            } catch (_) {}
-                          },
-                          icon: const Icon(Icons.refresh),
-                          label: const Text('Try Again'),
-                        ),
-                      ],
-                    ),
+  Widget build(
+    BuildContext context,
+  ) => ValueListenableBuilder<MobileScannerState>(
+    valueListenable: widget.controller,
+    builder: (context, cameraState, _) => ColoredBox(
+      color: Colors.black,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final frameSize = math.min(
+            220.0,
+            math.max(
+              80.0,
+              math.min(constraints.maxWidth - 48, constraints.maxHeight - 150),
+            ),
+          );
+          final busy = widget.busy || _processing;
+          final showStatus =
+              widget.paused ||
+              _cameraError != null ||
+              cameraState.error != null ||
+              !cameraState.isRunning;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              MobileScanner(
+                controller: widget.controller,
+                onDetect: _detect,
+                onDetectError: (_, _) => unawaited(_scanFailed()),
+                placeholderBuilder: (_) =>
+                    const ColoredBox(color: Color(0xFF07344C)),
+                errorBuilder: (_, _) =>
+                    const ColoredBox(color: Color(0xFF07344C)),
+              ),
+              if (!showStatus) ...[
+                IgnorePointer(
+                  child: CustomPaint(
+                    painter: _ScannerOverlayPainter(frameSize),
                   ),
                 ),
-              ),
-            ),
-            IgnorePointer(
-              child: CustomPaint(painter: _ScannerOverlayPainter(frameSize)),
-            ),
-            IgnorePointer(
-              child: Center(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  width: frameSize,
-                  height: frameSize,
-                  decoration: BoxDecoration(
-                    border: Border.all(
-                      color: busy ? Colors.orangeAccent : Colors.white,
-                      width: 3,
-                    ),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 4,
-              right: 8,
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Toggle torch',
-                    onPressed: () async {
-                      try {
-                        await widget.controller.toggleTorch();
-                      } catch (_) {}
-                    },
-                    icon: const Icon(Icons.flash_on, color: Colors.white),
-                  ),
-                  IconButton(
-                    tooltip: 'Switch camera',
-                    onPressed: busy
-                        ? null
-                        : () async {
-                            try {
-                              await widget.controller.switchCamera();
-                            } catch (_) {}
-                          },
-                    icon: const Icon(
-                      Icons.cameraswitch_outlined,
-                      color: Colors.white,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: 12,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.message != null)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
+                IgnorePointer(
+                  child: Center(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      width: frameSize,
+                      height: frameSize,
                       decoration: BoxDecoration(
-                        color: (widget.success ? Colors.green : Colors.orange)
-                            .withValues(alpha: .92),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Text(
-                        widget.message!,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600,
+                        border: Border.all(
+                          color: busy ? Colors.orangeAccent : Colors.white,
+                          width: 3,
                         ),
+                        borderRadius: BorderRadius.circular(20),
                       ),
-                    ),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: .72),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      busy
-                          ? 'Checking bottle...'
-                          : widget.enabled
-                          ? 'Point at a bottle QR • Keep scanning'
-                          : 'Review your scanned bottles below',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
                     ),
                   ),
-                ],
+                ),
+                Positioned(
+                  top: 4,
+                  right: 8,
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Toggle torch',
+                        onPressed: () async {
+                          try {
+                            await widget.controller.toggleTorch();
+                          } catch (_) {}
+                        },
+                        icon: const Icon(Icons.flash_on, color: Colors.white),
+                      ),
+                      IconButton(
+                        tooltip: 'Switch camera',
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                try {
+                                  await widget.controller.switchCamera();
+                                } catch (_) {}
+                              },
+                        icon: const Icon(
+                          Icons.cameraswitch_outlined,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: 12,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.message != null)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color:
+                                (widget.success ? Colors.green : Colors.orange)
+                                    .withValues(alpha: .92),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            widget.message!,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: .72),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          busy
+                              ? 'Checking bottle...'
+                              : widget.enabled
+                              ? 'Point at a bottle QR • Keep scanning'
+                              : 'Review your scanned bottles below',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (showStatus)
+                BottleScannerStatus(
+                  title: widget.paused
+                      ? (widget.pausedTitle ?? 'Scanner paused')
+                      : cameraState.isStarting || _restarting
+                      ? 'Starting camera...'
+                      : cameraState.error != null || _cameraError != null
+                      ? 'Camera unavailable'
+                      : 'Scanner paused',
+                  message: widget.paused
+                      ? widget.pausedMessage
+                      : _cameraError ??
+                            (cameraState.error != null
+                                ? 'Unable to access the camera. Check camera permissions and try again.'
+                                : 'Open the scanner to continue scanning bottles.'),
+                  loading:
+                      !widget.paused && (cameraState.isStarting || _restarting),
+                  onResume: widget.paused
+                      ? widget.onResume
+                      : (_restarting ||
+                                cameraState.isStarting ||
+                                widget.busy ||
+                                !widget.enabled
+                            ? null
+                            : _restart),
+                  resumeLabel: widget.paused ? widget.resumeLabel : 'Try Again',
+                  complete: widget.pausedTitle == 'All bottles scanned',
+                ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+}
+
+class BottleScannerStatus extends StatelessWidget {
+  final String title;
+  final String? message;
+  final VoidCallback? onResume;
+  final String resumeLabel;
+  final bool loading;
+  final bool complete;
+  const BottleScannerStatus({
+    super.key,
+    required this.title,
+    this.message,
+    this.onResume,
+    this.resumeLabel = 'Open scanner',
+    this.loading = false,
+    this.complete = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: const Color(0xFF07344C),
+    child: Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (loading)
+              const Skeleton(color: Colors.white)
+            else
+              Icon(
+                complete ? Icons.check_circle_outline : Icons.qr_code_scanner,
+                color: const Color(0xFF99EAFF),
+                size: 44,
+              ),
+            const SizedBox(height: 12),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
               ),
             ),
+            if (message != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                message!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFFB8D6E5), fontSize: 13),
+              ),
+            ],
+            if (onResume != null && !loading) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: onResume,
+                icon: const Icon(Icons.qr_code_scanner, size: 18),
+                label: Text(resumeLabel),
+              ),
+            ],
           ],
-        );
-      },
+        ),
+      ),
     ),
   );
 }

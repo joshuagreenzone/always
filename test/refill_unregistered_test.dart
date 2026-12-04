@@ -42,6 +42,13 @@ class _Types extends BottleService {
 }
 
 class _Refills extends RefillService {
+  @override
+  Future<Map<String, dynamic>> previewSupplies(Map<int, int> counts) async => {
+    'supplies': [
+      {'name': 'Seal', 'expected': 3, 'available': 20},
+    ],
+    'missingTypes': <int>[],
+  };
   int saves = 0;
   bool fail = false;
   Map<String, Map<String, dynamic>>? details;
@@ -157,7 +164,7 @@ void main() {
           expect(
             tester
                 .widget<FilledButton>(
-                  find.widgetWithText(FilledButton, 'Register and save refill'),
+                  find.widgetWithText(FilledButton, 'Continue to review'),
                 )
                 .onPressed,
             isNull,
@@ -166,7 +173,7 @@ void main() {
             find.byKey(const ValueKey('refill-type-external-new')),
           );
           await tester.pump();
-          await tester.tap(find.text('Register and save refill'));
+          await tester.tap(find.text('Continue to review'));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 400));
           if (action == 'cancel reason') {
@@ -202,6 +209,8 @@ void main() {
               await tester.pump();
               await tester.pump(const Duration(milliseconds: 400));
             }
+            await tester.tap(find.text('Save batch'));
+            await tester.pumpAndSettle();
             expect(
               service.details!['a-9999']!['jumpReason'],
               'Shared pickup reason',
@@ -218,6 +227,13 @@ void main() {
               service.details!['external-new']!['previousScanEventId'],
               12,
             );
+          }
+          if (action != 'grouped reasons') {
+            expect(find.text('Review refill batch'), findsOneWidget);
+            expect(find.text('Seal: 3 (20 available)'), findsOneWidget);
+            expect(service.saves, 0);
+            await tester.tap(find.text('Save batch'));
+            await tester.pumpAndSettle();
           }
           expect(service.saves, 1);
           expect(service.numbers, [

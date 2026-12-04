@@ -1,3 +1,4 @@
+import '../../widgets/common/skeleton.dart';
 import 'receipt_acknowledgement_screen.dart';
 
 import 'package:flutter/material.dart';
@@ -10,7 +11,7 @@ import '../../theme/app_colors.dart';
 
 import '../../widgets/common/status_chip.dart';
 
-import 'delivery_scan_screen.dart';
+import 'account_delivery_screen.dart';
 
 class OrderDetailsScreen extends StatefulWidget {
   final Account account;
@@ -181,7 +182,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       .join(' ');
 
   Widget _buildBody() {
-    if (_isLoading) return const Center(child: CircularProgressIndicator());
+    if (_isLoading) return const SkeletonList();
     final order = _orderDetails;
     if (_errorMessage != null || order == null) {
       return RefreshIndicator(
@@ -261,6 +262,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   '${entry.value.quantity} × ${entry.value.bottleType}',
                 ),
               ),
+            _detail(
+              'Bottle subtotal',
+              '\u20B1${order.bottleSubtotal.toStringAsFixed(2)}',
+            ),
+            _detail(
+              'Delivery fee',
+              '\u20B1${order.deliveryFee.toStringAsFixed(2)}',
+            ),
             _detail('Total', '₱${order.totalAmount.toStringAsFixed(2)}'),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -307,8 +316,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               onPressed: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) =>
-                      DeliveryScanScreen(account: widget.account, order: order),
+                  builder: (_) => AccountDeliveryScreen(
+                    account: widget.account,
+                    customerId: order.customerId,
+                    customerName: order.customerName,
+                    riderService: _riderService,
+                  ),
                 ),
               ),
               child: const Text(

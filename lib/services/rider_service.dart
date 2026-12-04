@@ -6,6 +6,7 @@ import '../models/assigned_order.dart';
 import '../models/order_details.dart';
 import '../models/pickup_order.dart';
 import 'api_service.dart';
+import 'pending_payment_store.dart';
 
 class RiderService {
   final ApiService _apiService;
@@ -145,6 +146,47 @@ class RiderService {
   // PAYMENT
   // ============================================================
 
+  static final Set<String> _activePaymentOrders = {};
+  final PendingPaymentStore _pendingPayments = PendingPaymentStore();
+
+  Future<List<Map<String, dynamic>>> pendingPayments(int accId) =>
+      _pendingPayments.list(accId);
+
+  Future<Map<String, dynamic>?> checkPendingPayment(
+    Map<String, dynamic> payment,
+  ) async {
+    final response = await _apiService.dio.get(
+      'api/rider/payment_status.php',
+      queryParameters: {
+        'accId': payment['accId'],
+        'requestId': payment['requestId'],
+      },
+    );
+    final body = response.data;
+    if (body is! Map || body['success'] != true || body['data'] is! Map) {
+      throw PaymentPendingException(
+        'Unable to check payment status. Try again when connected.',
+      );
+    }
+    final data = body['data'] as Map;
+    if (data['status'] != 'recorded' || data['payment'] is! Map) return null;
+    await _pendingPayments.remove(
+      payment['accId'] as int,
+      payment['orderId'] as int,
+    );
+    return Map<String, dynamic>.from(data['payment'] as Map);
+  }
+
+  Future<Map<String, dynamic>> retryPendingPayment(
+    Map<String, dynamic> payment,
+  ) => createPayment(
+    accId: payment['accId'] as int,
+    orderId: payment['orderId'] as int,
+    paymentAmount: (payment['paymentAmount'] as num).toDouble(),
+    paymentType: payment['paymentType'] as String,
+    notes: payment['notes'] as String?,
+  );
+
   Future<Map<String, dynamic>> createPayment({
     required int accId,
     required int orderId,
@@ -153,52 +195,81 @@ class RiderService {
     File? receiptImage,
     String? notes,
   }) async {
+    if (paymentType != 'CASH') {
+      throw Exception('Riders can record cash payments only.');
+    }
+    final key = '$accId:$orderId';
+    if (!_activePaymentOrders.add(key)) {
+      throw PaymentPendingException('This payment is already being checked.');
+    }
     try {
-      final formData = FormData.fromMap({
+      var pending = await _pendingPayments.read(accId, orderId);
+      final cents = (paymentAmount * 100).round();
+      if (cents <= 0) throw Exception('Payment amount must be at least 0.01.');
+      final cleanNotes = (notes ?? '').trim();
+      if (pending != null &&
+          ((pending['paymentAmount'] as num).toDouble() != cents / 100 ||
+              pending['notes'] != cleanNotes)) {
+        throw PaymentPendingException(
+          'An earlier payment for this order is unconfirmed. Check it in Pending Payments before recording another.',
+        );
+      }
+      pending ??= {
+        'requestId': _pendingPayments.newId(),
         'accId': accId,
         'orderId': orderId,
-        'paymentAmount': paymentAmount,
-        'paymentType': paymentType,
-        'notes': notes ?? '',
-      });
-
-      if (receiptImage != null) {
-        formData.files.add(
-          MapEntry(
-            'receiptImage',
-            await MultipartFile.fromFile(
-              receiptImage.path,
-              filename: receiptImage.path.split('/').last,
-            ),
-          ),
+        'paymentAmount': cents / 100,
+        'paymentType': 'CASH',
+        'notes': cleanNotes,
+      };
+      await _pendingPayments.write(pending);
+      try {
+        final response = await _apiService.dio.post(
+          'api/rider/create_payment.php',
+          data: FormData.fromMap(pending),
+          options: Options(contentType: 'multipart/form-data'),
         );
+        final body = response.data;
+        if (body is! Map || body['success'] != true || body['data'] is! Map) {
+          throw PaymentPendingException();
+        }
+        await _pendingPayments.remove(accId, orderId);
+        return Map<String, dynamic>.from(body['data'] as Map);
+      } on DioException catch (error) {
+        final status = error.response?.statusCode;
+        if (status != null &&
+            status >= 400 &&
+            status < 500 &&
+            status != 401 &&
+            status != 408 &&
+            status != 429) {
+          final body = error.response?.data;
+          if (status == 409 &&
+              body is Map &&
+              '${body['message']}'.contains(
+                'does not match its original details',
+              )) {
+            throw PaymentPendingException(
+              'This request conflicts with a recorded payment. Contact the office before retrying.',
+            );
+          }
+          await _pendingPayments.remove(accId, orderId);
+          throw Exception(
+            body is Map
+                ? body['message'] ?? 'Payment was rejected.'
+                : 'Payment was rejected.',
+          );
+        }
+        try {
+          final result = await checkPendingPayment(pending);
+          if (result != null) return result;
+        } catch (_) {
+          /* Keep the request for later recovery. */
+        }
+        throw PaymentPendingException();
       }
-
-      final response = await _apiService.dio.post(
-        'api/rider/create_payment.php',
-        data: formData,
-        options: Options(contentType: 'multipart/form-data'),
-      );
-
-      if (response.data is! Map || response.data['success'] != true) {
-        throw Exception(
-          response.data is Map
-              ? response.data['message']?.toString() ?? 'Payment was rejected.'
-              : 'Payment was rejected.',
-        );
-      }
-
-      return Map<String, dynamic>.from(response.data['data'] ?? {});
-    } on DioException catch (e) {
-      if (e.response?.data is Map && e.response?.data['message'] != null) {
-        throw Exception(e.response?.data['message'].toString());
-      }
-
-      if (_isConnectionError(e)) {
-        throw Exception('Unable to connect to the server.');
-      }
-
-      throw Exception('Payment failed. Please try again.');
+    } finally {
+      _activePaymentOrders.remove(key);
     }
   }
 
@@ -240,6 +311,45 @@ class RiderService {
       throw Exception('Unable to load receipt.');
     }
     return Map<String, dynamic>.from(response.data['data']);
+  }
+
+  Future<Map<String, dynamic>> accountDelivery({
+    required int accId,
+    required int customerId,
+    required List<Map<String, dynamic>> bottles,
+    String action = 'preview',
+    String? snapshot,
+    Map<String, dynamic>? acknowledgements,
+    Map<String, String>? incompleteReasons,
+  }) async {
+    try {
+      final response = await _apiService.dio.post(
+        'api/rider/account_delivery.php',
+        data: {
+          'accId': accId,
+          'customerId': customerId,
+          'bottles': bottles,
+          'action': action,
+          'snapshot': snapshot,
+          'acknowledgements': acknowledgements,
+          'incompleteReasons': incompleteReasons,
+        },
+      );
+      if (response.data is! Map || response.data['success'] != true) {
+        throw Exception(
+          response.data is Map
+              ? response.data['message']
+              : 'Invalid account delivery response.',
+        );
+      }
+      return Map<String, dynamic>.from(response.data['data']);
+    } on DioException catch (error) {
+      throw Exception(
+        error.response?.data is Map
+            ? error.response!.data['message']
+            : 'Unable to connect to the server.',
+      );
+    }
   }
 
   Future<Map<String, dynamic>> completeDelivery({

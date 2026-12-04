@@ -59,6 +59,9 @@ class _InventoryService extends VehicleBottleService {
   Map<String, Map<String, dynamic>>? savedJumpDetails;
   Map<String, dynamic>? savedContext;
   String? savedKey;
+  int? savedTargetBatchId;
+  int? openBatchId;
+  List<Map<String, dynamic>> trips = [];
   List<Map<String, dynamic>> carry = [];
   @override
   Future<Map<String, dynamic>> verify(
@@ -80,6 +83,7 @@ class _InventoryService extends VehicleBottleService {
     Map<String, Map<String, dynamic>> jumpDetails = const {},
     Map<String, dynamic>? loadContext,
     String? requestKey,
+    int? targetBatchId,
   }) async {
     saves++;
     if (failSave) throw Exception('Unable to connect to the server.');
@@ -87,6 +91,7 @@ class _InventoryService extends VehicleBottleService {
     savedJumpDetails = Map.of(jumpDetails);
     savedContext = loadContext;
     savedKey = requestKey;
+    savedTargetBatchId = targetBatchId;
     savedAction = action;
     returned = true;
     return {'count': numbers.length};
@@ -123,8 +128,9 @@ class _InventoryService extends VehicleBottleService {
         'previousBatchId': carry.isEmpty ? 0 : 7,
         'bottles': carry,
       },
-      'trips': <dynamic>[],
+      'trips': trips,
       'tripsToday': 0,
+      'openBatchId': openBatchId,
     };
   }
 }
@@ -161,6 +167,10 @@ Future<void> _enterBottle(
   WidgetTester tester, [
   String number = 'COLLECTED-2',
 ]) async {
+  if (find.text('Start new batch').evaluate().isNotEmpty) {
+    await tester.tap(find.text('Start new batch'));
+    await tester.pumpAndSettle();
+  }
   await tester.scrollUntilVisible(
     find.text('Enter Bottle Number'),
     160,
@@ -185,6 +195,40 @@ final _account = Account(
 );
 
 void main() {
+  testWidgets('An open loading batch is shown and receives later scans', (
+    tester,
+  ) async {
+    final service = _InventoryService()
+      ..openBatchId = 7
+      ..trips = [
+        {'batchId': 7, 'batchCode': '120126-1', 'count': 2},
+      ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: VehicleScanScreen(
+          account: _account,
+          returning: false,
+          service: service,
+          conditionService: _HealthyConditionService(),
+          transitionService: _TransitionService(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Loading batches'), findsOneWidget);
+    expect(find.text('120126-1'), findsOneWidget);
+    expect(find.text('2 bottles'), findsOneWidget);
+    expect(find.text('Open'), findsOneWidget);
+    await tester.tap(find.text('Continue open batch'));
+    await tester.pumpAndSettle();
+    await _enterBottle(tester);
+    await tester.tap(find.text('Review and save loading'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(service.savedTargetBatchId, 7);
+    expect(service.savedNumbers, ['COLLECTED-2']);
+  });
   testWidgets(
     'registered scan is labelled and proceeds without type selection',
     (tester) async {
@@ -281,7 +325,7 @@ void main() {
           expect(find.text('Choose bottle ownership'), findsOneWidget);
           await tester.tap(find.text('All Customer'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Continue to skip-scan reason'));
+          await tester.tap(find.text('Continue'));
           await tester.pumpAndSettle();
           expect(find.text('A step was skipped'), findsOneWidget);
           expect(service.saves, 0);
@@ -365,6 +409,8 @@ void main() {
             ),
           ),
         );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Start new batch'));
         await tester.pumpAndSettle();
         expect(
           find.text('Undelivered bottles from previous batch'),
@@ -518,6 +564,8 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start new batch'));
       await tester.pumpAndSettle();
       expect(find.text('In vehicle (1)'), findsOneWidget);
       expect(find.text('LOADED-1'), findsNothing);

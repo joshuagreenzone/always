@@ -1,3 +1,6 @@
+import '../../widgets/common/bottle_list_filters.dart';
+import '../../widgets/common/skeleton.dart';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -24,6 +27,8 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
   static const _blue = Color(0xFF087DA9);
   late final _service = widget.service ?? RiderTransactionService();
   List<RiderTransaction> _transactions = [];
+  String? _filterType;
+  DateTime? _filterDate;
   bool _pickups = false;
   bool _isLoading = true;
   String? _error;
@@ -137,6 +142,16 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
             ],
           ),
         ),
+        BottleListFilters(
+          types: _transactions
+              .where((tx) => _isPickup(tx) == _pickups)
+              .map((tx) => tx.bottleType),
+          type: _filterType,
+          date: _filterDate,
+          dateLabel: 'Transaction date',
+          onTypeChanged: (value) => setState(() => _filterType = value),
+          onDateChanged: (value) => setState(() => _filterDate = value),
+        ),
         Expanded(child: _buildList()),
       ],
     ),
@@ -158,16 +173,29 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
         ),
       ),
     ),
-    onPressed: () => setState(() => _pickups = pickups),
+    onPressed: () => setState(() {
+      _pickups = pickups;
+      _filterType = null;
+    }),
     child: Text(label),
   );
 
   Widget _buildList() {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator(color: _blue));
+      return const SkeletonList();
     }
     final transactions = _transactions
-        .where((tx) => _isPickup(tx) == _pickups)
+        .where(
+          (tx) =>
+              _isPickup(tx) == _pickups &&
+              (_filterType == null || tx.bottleType == _filterType) &&
+              (_filterDate == null ||
+                  (DateTime.tryParse(tx.dateTime) != null &&
+                      DateUtils.isSameDay(
+                        DateTime.parse(tx.dateTime).toLocal(),
+                        _filterDate,
+                      ))),
+        )
         .toList();
     return RefreshIndicator(
       onRefresh: _loadTransactions,
@@ -186,7 +214,12 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  _error ?? (_pickups ? 'No pickups yet' : 'No deliveries yet'),
+                  _error ??
+                      ((_filterType != null || _filterDate != null)
+                          ? 'No transactions match the current filters.'
+                          : (_pickups
+                                ? 'No pickups yet'
+                                : 'No deliveries yet')),
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Color(0xFF64748B)),
                 ),

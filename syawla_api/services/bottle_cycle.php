@@ -184,7 +184,7 @@ function verifyVehicleBottle(PDO $db, int $accId, string $number, string $action
     return $bottle + ['cycle' => $cycle];
 }
 
-function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, array $jumpDetails = [], ?array $loadContext = null, ?string $requestKey = null): array
+function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, array $jumpDetails = [], ?array $loadContext = null, ?string $requestKey = null, ?int $targetBatchId = null): array
 {
     if (!$db->inTransaction()) throw new LogicException('Vehicle scans require a transaction.');
     requireCycleRider($db, $accId);
@@ -201,7 +201,7 @@ function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, a
     // Consistent lock order; the caller rolls back every failed batch validation.
     ksort($normalized);
     $carried = [];
-    $requestHash = hash('sha256', json_encode([$action, $normalized, $jumpDetails, $loadContext], JSON_THROW_ON_ERROR));
+    $requestHash = hash('sha256', json_encode([$action, $normalized, $jumpDetails, $loadContext, $targetBatchId], JSON_THROW_ON_ERROR));
     if ($requestKey !== null && !preg_match('/\A[a-zA-Z0-9-]{16,64}\z/', $requestKey)) {
         throw new InvalidArgumentException('Invalid batch request key.');
     }
@@ -210,10 +210,18 @@ function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, a
     $lock = $db->prepare('SELECT AccID FROM accounts WHERE AccID = ? FOR UPDATE');
     $lock->execute([$accId]);
     if ($requestKey !== null) {
-        $stmt = $db->prepare('SELECT RequestHash, SavedResult FROM vehicle_scan_batch WHERE AccID = ? AND RequestKey = ? FOR UPDATE');
+        $stmt = $db->prepare('SELECT RequestHash, SavedResult FROM vehicle_load_request WHERE AccID = ? AND RequestKey = ? FOR UPDATE');
         $stmt->execute([$accId, $requestKey]);
         if ($saved = $stmt->fetch(PDO::FETCH_ASSOC)) {
             if ($saved['RequestHash'] !== $requestHash) throw new DomainException('This saved batch request was changed. Reopen loading before starting another trip.');
+            return json_decode($saved['SavedResult'], true, 512, JSON_THROW_ON_ERROR);
+        }
+        // Requests saved before this migration remain retryable.
+        $stmt = $db->prepare('SELECT RequestHash, SavedResult FROM vehicle_scan_batch WHERE AccID = ? AND RequestKey = ? FOR UPDATE');
+        $stmt->execute([$accId, $requestKey]);
+        if ($saved = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            $legacyHash = hash('sha256', json_encode([$action, $normalized, $jumpDetails, $loadContext], JSON_THROW_ON_ERROR));
+            if ($saved['RequestHash'] !== $legacyHash) throw new DomainException('This saved batch request was changed.');
             return json_decode($saved['SavedResult'], true, 512, JSON_THROW_ON_ERROR);
         }
     }
@@ -227,7 +235,11 @@ function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, a
         foreach ($lockNumbers as $n) $lock->execute([$n]);
         $current = getLoadContext($db, $accId);
         if ($current != $loadContext) throw new DomainException('Your previous batch or undelivered bottles changed. Reopen Load for Delivery to review and confirm them again.');
-        foreach ($current['bottles'] as $b) {
+        $open = openLoadTrip($db, $accId);
+        if (($open ? (int) $open['BatchID'] : null) !== $targetBatchId) {
+            throw new DomainException('The loading batch changed or a bottle was delivered. Reopen loading to review it.');
+        }
+        foreach ($targetBatchId === null ? $current['bottles'] : [] as $b) {
             $key = strtolower($b['bottleNumber']);
             if (!isset($normalized[$key])) throw new DomainException('All confirmed carry-over bottles must remain in the new batch.');
             $carried[$key] = $b;
@@ -249,24 +261,31 @@ function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, a
             array_key_exists('previousScanEventId', $details) ? ($details['previousScanEventId'] ?? 0) : null);
         $verified[] = $bottle + ['transition' => $transition];
     }
+    if ($action === 'LOAD' && $targetBatchId !== null) {
+        $batchId = $targetBatchId;
+        $batchCode = $open['BatchCode'];
+        $tripNumber = (int) $open['TripNumber'];
+        $db->prepare('UPDATE vehicle_scan_batch SET BottleCount = BottleCount + ? WHERE BatchID = ?')->execute([count($verified), $batchId]);
+    } else {
     [$tripDate, $tripNumber, $batchCode] = $action === 'LOAD' ? nextLoadTrip($db, $accId) : [null, null, null];
     // Whole-second loading times match existing physical scan writers. Passing
     // datetime(6) to datetime previously rounded loads into the next second.
-    $stmt = $db->prepare('INSERT INTO vehicle_scan_batch (AccID, Action, BottleCount, ScannedAt, TripDate, TripNumber, BatchCode, RequestKey, RequestHash)
-        VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?, ?)');
-    $stmt->execute([$accId, $action, count($verified), $tripDate, $tripNumber, $batchCode, $requestKey, $requestHash]);
+    $stmt = $db->prepare('INSERT INTO vehicle_scan_batch (AccID, Action, BottleCount, ScannedAt, TripDate, TripNumber, BatchCode)
+        VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?, ?, ?)');
+    $stmt->execute([$accId, $action, count($verified), $tripDate, $tripNumber, $batchCode]);
     $batchId = (int) $db->lastInsertId();
+    }
     $eventStmt = $db->prepare('INSERT INTO bottle_scan_event
         (BottleID, AccID, EventType, RefillID, ODTID, DPTID, OrderID, DeliveryID, PickUpID,
          IsCycleJump, PreviousScanEventID, ExpectedPreviousEventType, JumpReason, ScanDateTime)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ScannedAt FROM vehicle_scan_batch WHERE BatchID = ?');
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)');
     $pickupStmt = $db->prepare('SELECT p.PickUpID, p.DeliveryID, d.OrderID
         FROM delivery_pickup_transaction dpt
         INNER JOIN pickup p ON p.PickUpID = dpt.PickUpID
         INNER JOIN delivery d ON d.DeliveryID = p.DeliveryID WHERE dpt.DPTID = ?');
     $deliveryStmt = $db->prepare('SELECT odt.OrderID, odt.DeliveryID
         FROM order_delivery_transaction odt WHERE odt.ODTID = ? AND odt.BottleID = ?');
-    $stmt = $db->prepare('INSERT INTO vehicle_bottle_scan (BatchID, BottleID, RefillID, DPTID, SourceBatchID, IsCarryOver) VALUES (?, ?, ?, ?, ?, ?)');
+    $stmt = $db->prepare('INSERT INTO vehicle_bottle_scan (BatchID, BottleID, RefillID, DPTID, SourceBatchID, IsCarryOver, EventWatermark) VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(ScanEventID), 0) FROM bottle_scan_event))');
     foreach ($verified as $bottle) {
         $cycle = $bottle['cycle'];
         $stmt->execute([$batchId, $bottle['bottleId'], $cycle['RefillID'] ?? null, $action === 'RETURN' ? ($cycle['DPTID'] ?? null) : null, $bottle['sourceBatchId'] ?? null, (int) !empty($bottle['carryOver'])]);
@@ -290,14 +309,16 @@ function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, a
             $pickup['OrderID'] ?? $delivery['OrderID'] ?? null,
             $pickup['DeliveryID'] ?? $delivery['DeliveryID'] ?? null, $pickup['PickUpID'] ?? null,
             (int) $bottle['transition']['isCycleJump'], $bottle['transition']['previousScanEventId'],
-            $bottle['transition']['expectedPreviousEventType'], $bottle['transition']['jumpReason'], $batchId]);
+            $bottle['transition']['expectedPreviousEventType'], $bottle['transition']['jumpReason']]);
         setBottleCycle($db, $bottle['bottleId'], $action === 'LOAD' ? 'LOADED' : 'RETURNED', $accId,
             $cycle['RefillID'] ?? null, $cycle['ODTID'] ?? null, $cycle['DPTID'] ?? null);
     }
     $result = ['batchId' => $batchId, 'batchCode' => $batchCode, 'tripNumber' => $tripNumber,
         'count' => count($verified), 'carriedCount' => count($carried), 'newCount' => count($verified) - count($carried),
         'status' => $action === 'LOAD' ? 'LOADED' : 'RETURNED'];
-    $db->prepare('UPDATE vehicle_scan_batch SET SavedResult = ? WHERE BatchID = ?')
-        ->execute([json_encode($result, JSON_THROW_ON_ERROR), $batchId]);
+    if ($requestKey !== null) {
+        $db->prepare('INSERT INTO vehicle_load_request (AccID, RequestKey, RequestHash, SavedResult) VALUES (?, ?, ?, ?)')
+            ->execute([$accId, $requestKey, $requestHash, json_encode($result, JSON_THROW_ON_ERROR)]);
+    }
     return $result;
 }

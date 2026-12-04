@@ -30,19 +30,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Continue to skip-scan reason'),
-            )
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Continue'))
             .onPressed,
         isNull,
       );
       await tester.tap(find.text('All Company'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+      await tester.ensureVisible(find.text('Customer').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Customer bottle').last);
+      await tester.tap(find.text('Customer').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Continue to skip-scan reason'));
+      await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(result, {'RG-1': 'COMPANY', 'SG-2': 'CUSTOMER'});
       expect(tester.takeException(), isNull);

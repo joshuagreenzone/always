@@ -22,6 +22,11 @@ class AuthService {
       final session = jsonDecode(saved) as Map<String, dynamic>;
       final token = session['token'] as String;
       if (token.isEmpty) throw const FormatException('Empty token');
+      final expiry = ApiService.tokenExpiry(token);
+      if (expiry != null && !expiry.isAfter(DateTime.now())) {
+        await _storage.delete(key: _sessionKey);
+        return null;
+      }
       final account = Account.fromJson(
         Map<String, dynamic>.from(session['account'] as Map),
       );

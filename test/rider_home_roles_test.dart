@@ -32,5 +32,7 @@ void main() {
     );
     expect(find.text('Assigned Deliveries'), findsOneWidget);
     expect(find.text('Refill'), findsNothing);
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pump();
   });
 }

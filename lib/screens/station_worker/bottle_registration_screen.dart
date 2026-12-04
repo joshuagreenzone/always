@@ -1,3 +1,4 @@
+import '../../widgets/common/skeleton.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/account.dart';
@@ -617,7 +618,7 @@ class _BottleRegistrationScreenState extends State<BottleRegistrationScreen> {
         ],
       ),
       body: _isLoadingTypes
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonList()
           : SafeArea(
               child: Column(
                 children: [
@@ -816,7 +817,7 @@ class _BottleRegistrationScreenState extends State<BottleRegistrationScreen> {
                             ? const SizedBox(
                                 width: 20,
                                 height: 20,
-                                child: CircularProgressIndicator(
+                                child: Skeleton(
                                   strokeWidth: 2,
                                 ),
                               )

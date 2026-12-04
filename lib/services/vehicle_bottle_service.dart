@@ -54,6 +54,7 @@ class VehicleBottleService {
     Map<String, Map<String, dynamic>> jumpDetails = const {},
     Map<String, dynamic>? loadContext,
     String? requestKey,
+    int? targetBatchId,
   }) => _request('POST', {
     'accId': accId,
     'bottleNumbers': numbers,
@@ -61,5 +62,6 @@ class VehicleBottleService {
     'jumpDetails': jumpDetails,
     'loadContext': ?loadContext,
     'requestKey': ?requestKey,
+    'targetBatchId': ?targetBatchId,
   });
 }

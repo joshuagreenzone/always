@@ -1,3 +1,6 @@
+import '../../services/rider_service.dart';
+import 'account_delivery_review_screen.dart';
+
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -19,19 +22,25 @@ import 'delivery_confirmation_screen.dart';
 class DeliveryScanScreen extends StatefulWidget {
   final Account account;
   final OrderDetails order;
+  final int? accountCustomerId;
+  final RiderService? riderService;
   final ScanLookupService? lookupService;
   final BatchScanLocation? batchLocation;
   final VehicleBottleService? vehicleService;
   final BottleService? bottleService;
+  final MobileScannerController? scannerController;
 
   const DeliveryScanScreen({
     super.key,
     required this.account,
     required this.order,
+    this.accountCustomerId,
+    this.riderService,
     this.lookupService,
     this.batchLocation,
     this.vehicleService,
     this.bottleService,
+    this.scannerController,
   });
 
   @override
@@ -39,8 +48,8 @@ class DeliveryScanScreen extends StatefulWidget {
 }
 
 class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
-  final MobileScannerController _scannerController =
-      createBottleScannerController();
+  late final MobileScannerController _scannerController =
+      widget.scannerController ?? createBottleScannerController();
 
   final List<_PendingDeliveryBottle> _scannedBottles = [];
 
@@ -51,6 +60,7 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
   bool _scanSuccess = true;
   bool _isProcessing = false;
   bool _isNavigating = false;
+  bool _camera = true;
 
   @override
   void dispose() {
@@ -59,7 +69,7 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
   }
 
   Future<void> _handleScan(BarcodeCapture capture) async {
-    if (_isProcessing || _isNavigating) return;
+    if (_isProcessing || _isNavigating || !_camera) return;
     if (_scannedBottles.length >= widget.order.totalQuantity) return;
     if (capture.barcodes.isEmpty) return;
 
@@ -107,6 +117,7 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
           _scanSuccess = false;
           _scanMessage = 'Bottle not added';
         });
+        await _pauseScanner();
         return;
       }
       if (lookup.vehicle == null) {
@@ -137,12 +148,16 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
         _scanSuccess = true;
         _scanMessage = 'Scanned\n$bottleNumber';
       });
+      if (_scannedBottles.length >= widget.order.totalQuantity) {
+        await _pauseScanner();
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
           _scanSuccess = false;
           _scanMessage = e.toString().replaceFirst('Exception: ', '');
         });
+        await _pauseScanner();
       }
     } finally {
       if (mounted) setState(() => _isProcessing = false);
@@ -155,6 +170,7 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
       _scannedBottles.length < widget.order.totalQuantity;
 
   Future<void> _pauseScanner() async {
+    if (mounted) setState(() => _camera = false);
     try {
       await _scannerController.stop();
     } catch (_) {}
@@ -162,10 +178,21 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
 
   Future<void> _resumeScanner() async {
     if (!mounted || !_canScanMore) return;
-
+    setState(() => _camera = true);
     try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !_camera || !_canScanMore) return;
       await _scannerController.start();
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _camera = false;
+          _scanSuccess = false;
+          _scanMessage =
+              'Unable to start camera. Check permissions and try again.';
+        });
+      }
+    }
   }
 
   Future<void> _continueToConfirmation() async {
@@ -251,16 +278,46 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
     }).toList();
 
     if (!mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => DeliveryConfirmationScreen(
-          account: widget.account,
-          order: widget.order,
-          scannedBottles: scannedBottleData,
+    if (widget.accountCustomerId != null) {
+      try {
+        final service = widget.riderService ?? RiderService();
+        final preview = await service.accountDelivery(
+          accId: widget.account.accId,
+          customerId: widget.accountCustomerId!,
+          bottles: scannedBottleData,
+        );
+        if (!mounted) return;
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => AccountDeliveryReviewScreen(
+              account: widget.account,
+              customerId: widget.accountCustomerId!,
+              bottles: scannedBottleData,
+              preview: preview,
+              riderService: service,
+            ),
+          ),
+        );
+      } catch (error) {
+        if (!mounted) return;
+        setState(() {
+          _scanSuccess = false;
+          _scanMessage = error.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    } else {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DeliveryConfirmationScreen(
+            account: widget.account,
+            order: widget.order,
+            scannedBottles: scannedBottleData,
+          ),
         ),
-      ),
-    );
+      );
+    }
 
     if (!mounted) return;
 
@@ -330,7 +387,11 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text('Delivery #${widget.order.orderId}'),
+          title: Text(
+            widget.accountCustomerId != null
+                ? 'Scan account delivery'
+                : 'Delivery #${widget.order.orderId}',
+          ),
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
             onPressed: busy ? null : _handleBack,
@@ -346,7 +407,9 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
                 RiderScanCard(
                   children: [
                     Text(
-                      'Order #${widget.order.orderId}',
+                      widget.accountCustomerId != null
+                          ? 'Account delivery'
+                          : 'Order #${widget.order.orderId}',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
@@ -396,6 +459,18 @@ class _DeliveryScanScreenState extends State<DeliveryScanScreen> {
                           busy: busy,
                           message: _scanMessage,
                           success: _scanSuccess,
+                          paused: !_camera || remaining == 0,
+                          pausedTitle: remaining == 0
+                              ? 'All bottles scanned'
+                              : 'Scanner paused',
+                          pausedMessage: !_scanSuccess
+                              ? _scanMessage
+                              : remaining == 0
+                              ? 'Remove a bottle from the list to scan a replacement.'
+                              : 'Your scanned bottles are kept. Open the scanner to continue.',
+                          onResume: busy || remaining == 0
+                              ? null
+                              : _resumeScanner,
                         ),
                       ),
                     ),

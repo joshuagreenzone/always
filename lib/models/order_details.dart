@@ -3,6 +3,9 @@ class OrderItemDetails {
   final int bottleTypeId;
   final String bottleType;
   final int quantity;
+  final int deliveredQuantity;
+  int get remainingQuantity =>
+      (quantity - deliveredQuantity).clamp(0, quantity);
   final double unitPrice;
   final double totalAmount;
 
@@ -11,6 +14,7 @@ class OrderItemDetails {
     required this.bottleTypeId,
     required this.bottleType,
     required this.quantity,
+    this.deliveredQuantity = 0,
     required this.unitPrice,
     required this.totalAmount,
   });
@@ -25,6 +29,7 @@ class OrderItemDetails {
       bottleTypeId: int.parse(json['BottleTypeID'].toString()),
       bottleType: json['BottleType'].toString(),
       quantity: quantity,
+      deliveredQuantity: int.tryParse('${json['DeliveredQuantity']}') ?? 0,
       unitPrice: unitPrice,
       totalAmount: savedTotal != null
           ? double.parse(savedTotal.toString())
@@ -43,7 +48,12 @@ class OrderDetails {
   final List<OrderItemDetails> items;
 
   final int totalQuantity;
+  int get remainingQuantity =>
+      items.fold(0, (sum, item) => sum + item.remainingQuantity);
   final double totalAmount;
+  final double deliveryFee;
+  final double paidAmount;
+  double get bottleSubtotal => totalAmount - deliveryFee;
 
   final DateTime orderDateTime;
   final double? outstandingAmount;
@@ -63,6 +73,8 @@ class OrderDetails {
     required this.items,
     required this.totalQuantity,
     required this.totalAmount,
+    this.deliveryFee = 0,
+    this.paidAmount = 0,
     required this.orderDateTime,
     required this.orderStatus,
     required this.paymentStatus,
@@ -91,6 +103,8 @@ class OrderDetails {
       (sum, item) => sum + item.totalAmount,
     );
 
+    final deliveryFee = double.tryParse('${json['DeliveryFee']}') ?? 0;
+
     return OrderDetails(
       orderId: int.parse(json['OrderID'].toString()),
       customerId: int.parse(json['CustomerID'].toString()),
@@ -108,7 +122,9 @@ class OrderDetails {
 
       totalAmount: json['TotalAmount'] != null
           ? double.parse(json['TotalAmount'].toString())
-          : calculatedAmount,
+          : calculatedAmount + deliveryFee,
+      deliveryFee: deliveryFee,
+      paidAmount: double.tryParse('${json['PaidAmount']}') ?? 0,
 
       orderDateTime: DateTime.parse(json['OrderDateTime'].toString()),
 

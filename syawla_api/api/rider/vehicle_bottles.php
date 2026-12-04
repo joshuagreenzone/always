@@ -33,7 +33,8 @@ try {
         $db->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         $db->beginTransaction();
         $data = saveVehicleBatch($db, (int) ($input['accId'] ?? 0), (string) ($input['action'] ?? ''), $input['bottleNumbers'], $input['jumpDetails'] ?? [],
-            $input['loadContext'] ?? null, $input['requestKey'] ?? null);
+            $input['loadContext'] ?? null, $input['requestKey'] ?? null,
+            isset($input['targetBatchId']) ? (int) $input['targetBatchId'] : null);
         $db->commit();
     } else {
         http_response_code(405);

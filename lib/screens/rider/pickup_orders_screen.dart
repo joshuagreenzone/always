@@ -1,3 +1,5 @@
+import '../../widgets/common/bottle_list_filters.dart';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -27,6 +29,22 @@ class _PickupOrdersScreenState extends State<PickupOrdersScreen> {
   late final RiderService _riderService = widget.riderService ?? RiderService();
 
   List<PickupOrder> _orders = [];
+  String? _filterType;
+  DateTime? _filterDate;
+  List<PickupOrder> get _filtered => _orders
+      .where(
+        (order) =>
+            (_filterType == null ||
+                order.bottleTypes.any(
+                  (item) => item.bottleType == _filterType,
+                )) &&
+            (_filterDate == null ||
+                DateUtils.isSameDay(
+                  order.deliveryDateTime.toLocal(),
+                  _filterDate,
+                )),
+      )
+      .toList();
   bool _isLoading = true;
   String? _error;
 
@@ -78,11 +96,23 @@ class _PickupOrdersScreenState extends State<PickupOrdersScreen> {
   @override
   Widget build(BuildContext context) => RiderOrderList(
     title: 'Pickup Bottles',
+    filters: BottleListFilters(
+      types: _orders.expand(
+        (order) => order.bottleTypes.map((item) => item.bottleType),
+      ),
+      type: _filterType,
+      date: _filterDate,
+      dateLabel: 'Delivery date',
+      onTypeChanged: (value) => setState(() => _filterType = value),
+      onDateChanged: (value) => setState(() => _filterDate = value),
+    ),
     summary: 'Awaiting collection',
-    count: _orders.length,
+    count: _filtered.length,
     loading: _isLoading,
     error: _error?.replaceFirst('Exception: ', ''),
-    emptyMessage: 'No Pending Pickups',
+    emptyMessage: _filterType != null || _filterDate != null
+        ? 'No pickups match the current filters.'
+        : 'No Pending Pickups',
     onRefresh: _loadOrders,
     orders: _orders
         .map(

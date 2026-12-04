@@ -1,3 +1,5 @@
+import '../../widgets/common/skeleton.dart';
+
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -17,6 +19,7 @@ import '../../widgets/common/bottle_condition_dialog.dart';
 import '../../widgets/common/bottle_scanner_view.dart';
 import '../../widgets/common/rider_scan_card.dart';
 import '../../widgets/common/load_trip_history.dart';
+import '../../widgets/common/load_batch_picker.dart';
 import '../../widgets/common/scan_jump_dialog.dart';
 
 class VehicleScanScreen extends StatefulWidget {
@@ -55,6 +58,7 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
   List<Map<String, dynamic>> _trips = [];
   int _tripsToday = 0;
   Map<String, dynamic>? _loadContext;
+  int? _targetBatchId;
   final Set<String> _carried = {};
   late bool _loadReady = widget.returning;
   final String _requestKey = List.generate(
@@ -113,12 +117,28 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
         if (data['loadContext'] is! Map) {
           throw Exception('Update the mobile API to support load trips.');
         }
+        if (!data.containsKey('openBatchId')) {
+          throw Exception(
+            'Update the mobile API to support reusable loading batches.',
+          );
+        }
+        final openId = int.tryParse('${data['openBatchId']}');
+        final proceed = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => LoadBatchPicker(trips: _trips, openId: openId),
+        );
+        if (!mounted) return;
+        if (proceed != true) {
+          if (Navigator.canPop(context)) Navigator.pop(context);
+          return;
+        }
         final snapshot = Map<String, dynamic>.from(data['loadContext']);
         final previous = (snapshot['bottles'] as List)
             .map((b) => Map<String, dynamic>.from(b))
             .toList();
-        var confirmed = previous.isEmpty;
-        if (previous.isNotEmpty) {
+        var confirmed = previous.isEmpty || openId != null;
+        if (previous.isNotEmpty && openId == null) {
           confirmed =
               await showDialog<bool>(
                 context: context,
@@ -158,8 +178,10 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
         }
         setState(() {
           _loadContext = snapshot;
+          _targetBatchId = openId;
           _loadReady = true;
-          for (final b in previous) {
+          for (final b
+              in openId == null ? previous : <Map<String, dynamic>>[]) {
             final number = b['bottleNumber'].toString();
             _pending.add(number);
             _carried.add(number.toLowerCase());
@@ -404,6 +426,7 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
         jumpDetails: _jumpDetails,
         loadContext: widget.returning ? null : _loadContext,
         requestKey: _requestKey,
+        targetBatchId: widget.returning ? null : _targetBatchId,
       );
       if (!mounted) return;
       final count = (result['count'] as num).toInt();
@@ -609,7 +632,7 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                if (_loadingInventory) const LinearProgressIndicator(),
+                if (_loadingInventory) const Skeleton(height: 8),
                 if (_inventoryError != null)
                   _feedback(_inventoryError!, error: true),
                 if (!widget.returning)

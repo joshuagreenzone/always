@@ -38,6 +38,19 @@ function nextLoadTrip(PDO $db, int $accId): array
     return [$date, $number, DateTimeImmutable::createFromFormat('!Y-m-d', $date)->format('mdy') . '-' . $number];
 }
 
+function openLoadTrip(PDO $db, int $accId): ?array
+{
+    $stmt = $db->prepare("SELECT h.BatchID, h.BatchCode, h.TripNumber,
+        EXISTS(SELECT 1 FROM vehicle_bottle_scan v JOIN bottle_scan_event e
+            ON e.BottleID = v.BottleID AND e.EventType = 'DELIVERY_SCAN'
+            AND e.ScanEventID > v.EventWatermark WHERE v.BatchID = h.BatchID) closed
+        FROM vehicle_scan_batch h WHERE h.AccID = ? AND h.Action = 'LOAD'
+        ORDER BY h.BatchID DESC LIMIT 1");
+    $stmt->execute([$accId]);
+    $trip = $stmt->fetch(PDO::FETCH_ASSOC);
+    return $trip && !(int) $trip['closed'] ? $trip : null;
+}
+
 function riderLoadTrips(PDO $db, int $accId): array
 {
     $stmt = $db->prepare("SELECT h.BatchID batchId, h.BatchCode batchCode, h.BottleCount count, h.ScannedAt scannedAt,
@@ -55,5 +68,8 @@ function riderLoadTrips(PDO $db, int $accId): array
     unset($trip);
     $stmt = $db->prepare("SELECT COUNT(*) FROM vehicle_scan_batch WHERE AccID = ? AND Action = 'LOAD' AND TripDate = ?");
     $stmt->execute([$accId, loadTripDate($db)]);
-    return ['trips' => $trips, 'tripsToday' => (int) $stmt->fetchColumn()];
+    $count = (int) $stmt->fetchColumn();
+    $open = openLoadTrip($db, $accId);
+    return ['trips' => $trips, 'tripsToday' => $count,
+        'openBatchId' => $open ? (int) $open['BatchID'] : null];
 }

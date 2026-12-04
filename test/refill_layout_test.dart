@@ -41,7 +41,11 @@ void main() {
     await tester.tap(find.text('Start Scanning'));
     await tester.pumpAndSettle();
     expect(find.byType(BottleScannerView), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Stop Camera'), 100);
+    await tester.scrollUntilVisible(
+      find.text('Stop Camera'),
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.ensureVisible(find.text('Stop Camera'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Stop Camera'));

@@ -14,12 +14,15 @@ function systemReceipt(PDO $db, int $id): array
         throw new InvalidArgumentException('Order not found.');
     }
     $riderQuery = $db->prepare(
-        "SELECT a.AccName FROM delivery d JOIN accounts a ON a.AccID = d.AccID
+        "SELECT a.AccName, d.DeliveryStatus, d.DeliveryDateTime FROM delivery d LEFT JOIN accounts a ON a.AccID = d.AccID
          WHERE d.OrderID = ? AND d.DeliveryStatus NOT IN ('CANCELLED', 'DELETED')
          ORDER BY d.DeliveryID DESC LIMIT 1"
     );
     $riderQuery->execute([$id]);
-    $order['RiderName'] = $riderQuery->fetchColumn() ?: null;
+    $delivery = $riderQuery->fetch(PDO::FETCH_ASSOC);
+    $order['RiderName'] = $delivery['AccName'] ?? null;
+    $order['DeliveryDateTime'] = $delivery && $delivery['DeliveryStatus'] === 'DELIVERED'
+        ? $delivery['DeliveryDateTime'] : null;
     $q = $db->prepare(
         'SELECT bt.BottleType,oi.Quantity,oi.UnitPrice,COALESCE(oi.LineTotal,oi.Quantity*oi.UnitPrice) LineTotal FROM order_items oi JOIN bottle_types bt ON bt.BottleTypeID=oi.BottleTypeID WHERE oi.OrderID=? ORDER BY oi.OrderItemID'
     );
@@ -74,6 +77,9 @@ function validateBottleAcknowledgement(mixed $value): array
 {
     if (!is_array($value)) {
         throw new InvalidArgumentException('Receiver name and signature are required.');
+    }
+    if (($value['skipped'] ?? false) === true) {
+        return ['skipped' => true, 'receiverName' => '', 'signature' => []];
     }
     $name = trim((string) ($value['receiverName'] ?? ''));
     $strokes = $value['signature'] ?? null;
@@ -142,6 +148,9 @@ function saveBottleAcknowledgement(
         $kind,
         count($bottles)
     );
+    if (($ack['skipped'] ?? false) === true) {
+        $statement = 'Acknowledgement skipped by rider; no receiver signature collected.';
+    }
     $q = $db->prepare(
         'INSERT INTO bottle_acknowledgements (OrderID,DeliveryID,AccID,Kind,ReceiverName,BottleCount,Statement,SignatureJson,BottlesJson,ReceiptJson) VALUES (?,?,?,?,?,?,?,?,?,?)'
     );

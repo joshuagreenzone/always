@@ -6,6 +6,22 @@ import 'api_service.dart';
 
 class RefillService {
   final ApiService _apiService = ApiService();
+  Future<Map<String, dynamic>> previewSupplies(Map<int, int> counts) async {
+    try {
+      final response = await _apiService.dio.post(
+        'api/refill/preview_supplies.php',
+        data: {
+          'counts': counts.map((key, value) => MapEntry(key.toString(), value)),
+        },
+      );
+      if (response.data['success'] != true || response.data['data'] is! Map) {
+        throw RefillException('Unable to preview refill supplies.');
+      }
+      return Map<String, dynamic>.from(response.data['data']);
+    } on DioException catch (e) {
+      throw RefillException(_getDioMessage(e));
+    }
+  }
 
   // ------------------------------------------------------------
   // VERIFY BOTTLE

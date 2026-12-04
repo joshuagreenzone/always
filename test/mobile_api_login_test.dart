@@ -1,8 +1,28 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:syawla/services/api_service.dart';
 import 'package:syawla/services/auth_service.dart';
+
+class UnauthorizedAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future<void>? cancelFuture,
+  ) async => ResponseBody.fromString(
+    '{"message":"Please log in again."}',
+    401,
+    headers: {
+      Headers.contentTypeHeader: ['application/json'],
+    },
+  );
+
+  @override
+  void close({bool force = false}) {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -68,6 +88,50 @@ void main() {
       isNull,
     );
   });
+
+  test('expired saved token returns to login and is removed', () async {
+    final payload = base64Url
+        .encode(
+          utf8.encode(
+            jsonEncode({
+              'exp':
+                  DateTime.now()
+                      .subtract(const Duration(hours: 1))
+                      .millisecondsSinceEpoch ~/
+                  1000,
+            }),
+          ),
+        )
+        .replaceAll('=', '');
+    FlutterSecureStorage.setMockInitialValues({
+      'syawla_session': jsonEncode({
+        'token': '$payload.signature',
+        'account': {},
+      }),
+    });
+    expect(await AuthService().restoreSession(), isNull);
+    expect(
+      await const FlutterSecureStorage().read(key: 'syawla_session'),
+      isNull,
+    );
+  });
+
+  test(
+    'unauthorized authenticated request expires the current session once',
+    () async {
+      var expired = 0;
+      ApiService.onSessionExpired = () => expired++;
+      ApiService.setAccessToken('test-token');
+      final api = ApiService();
+      api.dio.httpClientAdapter = UnauthorizedAdapter();
+      await expectLater(
+        api.dio.get('api/rider/get_assigned_orders.php'),
+        throwsA(isA<DioException>()),
+      );
+      expect(expired, 1);
+      ApiService.onSessionExpired = null;
+    },
+  );
 
   test('login displays the API error message', () async {
     final api = ApiService();

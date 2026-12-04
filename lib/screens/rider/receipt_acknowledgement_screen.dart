@@ -1,24 +1,31 @@
+import '../../widgets/common/skeleton.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/rider_service.dart';
+import '../../theme/app_colors.dart';
+import '../../widgets/delivery_checkout_widgets.dart';
 import '../../widgets/order_receipt.dart';
 
 class ReceiptAcknowledgementScreen extends StatefulWidget {
   final String riderName;
+  final String initialReceiverName;
   final int accId;
   final int orderId;
   final int bottleCount;
   final bool pickup;
   final bool acknowledgementRequired;
+  final Map<int, List<String>>? deliveryBottles;
   const ReceiptAcknowledgementScreen({
     super.key,
     required this.accId,
     this.riderName = 'Unknown rider',
+    this.initialReceiverName = '',
     required this.orderId,
     required this.bottleCount,
     required this.pickup,
     this.acknowledgementRequired = true,
+    this.deliveryBottles,
   });
   @override
   State<ReceiptAcknowledgementScreen> createState() =>
@@ -27,7 +34,9 @@ class ReceiptAcknowledgementScreen extends StatefulWidget {
 
 class _ReceiptAcknowledgementScreenState
     extends State<ReceiptAcknowledgementScreen> {
-  final _name = TextEditingController();
+  late final _name = TextEditingController(
+    text: widget.initialReceiverName.trim(),
+  );
   final List<List<Offset>> _strokes = [];
   Map<String, dynamic>? _receipt;
   String? _error;
@@ -80,7 +89,9 @@ class _ReceiptAcknowledgementScreenState
       _error = null;
     });
     try {
-      final receipt = widget.orderId == 0
+      final receipt =
+          widget.orderId == 0 ||
+              (widget.acknowledgementRequired && !widget.pickup)
           ? null
           : await RiderService().getReceipt(
               accId: widget.accId,
@@ -141,87 +152,244 @@ class _ReceiptAcknowledgementScreenState
 
   @override
   Widget build(BuildContext context) {
-    final r = _receipt;
     return Scaffold(
-      backgroundColor: const Color(0xFFEEF4F6),
+      backgroundColor: AppColors.background,
       appBar: AppBar(
+        backgroundColor: AppColors.background,
         title: Text(
           widget.acknowledgementRequired ? 'Acknowledgement' : 'Receipt',
         ),
       ),
-      body: SafeArea(
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-            ? Center(
+      bottomNavigationBar: widget.acknowledgementRequired
+          ? Container(
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: AppColors.border)),
+              ),
+              child: SafeArea(
+                minimum: const EdgeInsets.fromLTRB(20, 12, 20, 12),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(_error!),
-                    TextButton(onPressed: _load, child: const Text('Retry')),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        minimumSize: const Size.fromHeight(52),
+                      ),
+                      onPressed: _submit,
+                      icon: const Icon(Icons.check_circle_outline),
+                      label: const Text('Use signed acknowledgement'),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, <String, dynamic>{
+                        'skipped': true,
+                      }),
+                      child: const Text('Skip acknowledgement'),
+                    ),
                   ],
                 ),
-              )
-            : ListView(
-                padding: const EdgeInsets.all(16),
+              ),
+            )
+          : null,
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        children: [
+          if (widget.acknowledgementRequired) ...[
+            if (widget.deliveryBottles != null)
+              const DeliveryCheckoutProgress(step: 2),
+            const SizedBox(height: 12),
+            const CircleAvatar(
+              radius: 28,
+              backgroundColor: AppColors.primary,
+              child: Icon(
+                Icons.fact_check_outlined,
+                color: Colors.white,
+                size: 28,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              widget.pickup
+                  ? 'Confirm bottle pickup'
+                  : 'Confirm bottle receipt',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: AppColors.primaryDark,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _acknowledgementText,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 24),
+          ],
+          if (_loading) const Skeleton(height: 8),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Row(
                 children: [
-                  if (r != null)
-                    OutlinedButton.icon(
-                      onPressed: _showReceipt,
-                      icon: const Icon(Icons.receipt_long_outlined),
-                      label: const Text('View receipt'),
+                  Expanded(
+                    child: Text(
+                      _error!,
+                      style: const TextStyle(color: AppColors.textSecondary),
                     ),
-                  if (widget.acknowledgementRequired) ...[
-                    const SizedBox(height: 24),
-                    Text(
-                      _acknowledgementText,
-                      style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  TextButton(onPressed: _load, child: const Text('Retry')),
+                ],
+              ),
+            ),
+          if (_receipt != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: OutlinedButton.icon(
+                onPressed: _showReceipt,
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('View receipt'),
+              ),
+            ),
+          if (widget.deliveryBottles != null)
+            DeliveryCheckoutCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Included in this visit',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final entry in widget.deliveryBottles!.entries)
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: const EdgeInsets.only(bottom: 12),
+                      title: Text(
+                        'Order #${entry.key} \u00b7 ${entry.value.length} bottles',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final number in entry.value)
+                                Chip(label: Text(number)),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _name,
-                      onChanged: (_) => setState(() {}),
-                      maxLength: 100,
-                      decoration: const InputDecoration(
-                        labelText: 'Receiver name',
-                        border: OutlineInputBorder(),
+                ],
+              ),
+            ),
+          if (widget.acknowledgementRequired)
+            DeliveryCheckoutCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Receiver details',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Ask the receiver to enter their name and sign.',
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                  const SizedBox(height: 20),
+                  TextField(
+                    controller: _name,
+                    onChanged: (_) => setState(() => _validation = null),
+                    maxLength: 100,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: InputDecoration(
+                      labelText: 'Receiver name',
+                      prefixIcon: const Icon(Icons.person_outline),
+                      filled: true,
+                      fillColor: AppColors.surface,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppColors.border),
                       ),
                     ),
-                    const Text('Receiver signature'),
-                    const SizedBox(height: 8),
-                    OutlinedButton.icon(
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Receiver signature',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  InkWell(
+                    onTap: _openSignature,
+                    borderRadius: BorderRadius.circular(16),
+                    child: Container(
+                      width: double.infinity,
+                      height: 140,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        border: Border.all(color: AppColors.border),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: _strokes.isEmpty
+                          ? const Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.draw_outlined,
+                                  color: AppColors.primary,
+                                  size: 30,
+                                ),
+                                SizedBox(height: 8),
+                                Text(
+                                  'Tap to sign',
+                                  style: TextStyle(
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : CustomPaint(painter: _SignaturePainter(_strokes)),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
                       onPressed: _openSignature,
-                      icon: const Icon(Icons.draw_outlined),
+                      icon: const Icon(Icons.edit_outlined, size: 18),
                       label: Text(
                         _strokes.isEmpty ? 'Add signature' : 'Edit signature',
                       ),
                     ),
-                    if (_strokes.isNotEmpty)
-                      SizedBox(
-                        height: 120,
-                        child: CustomPaint(
-                          painter: _SignaturePainter(_strokes),
-                        ),
-                      ),
-                    if (_validation != null)
-                      Text(
-                        _validation!,
-                        style: const TextStyle(color: Colors.red),
-                      ),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF0C4058),
-                        minimumSize: const Size.fromHeight(48),
-                      ),
-                      onPressed: _submit,
-                      child: const Text('Use signed acknowledgement'),
+                  ),
+                  if (_validation != null)
+                    Text(
+                      _validation!,
+                      style: const TextStyle(color: AppColors.error),
                     ),
-                    const Text(
-                      'The signature is saved when the delivery or pickup is confirmed.',
+                  const Text(
+                    'The signature is saved when the delivery or pickup is confirmed.',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                      height: 1.5,
                     ),
-                  ],
+                  ),
                 ],
               ),
+            ),
+        ],
       ),
     );
   }

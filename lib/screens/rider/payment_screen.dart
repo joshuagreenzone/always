@@ -1,3 +1,5 @@
+import '../../widgets/common/skeleton.dart';
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,16 +8,31 @@ import 'package:image_picker/image_picker.dart';
 import '../../models/account.dart';
 import '../../models/order_details.dart';
 import '../../services/rider_service.dart';
+import '../../services/pending_payment_store.dart';
 import '../../theme/app_colors.dart';
 
 import '../../theme/app_spacing.dart';
 import '../../theme/app_text_styles.dart';
+
+class DeliveryPaymentOrder {
+  final OrderDetails order;
+  final double collectionLimit;
+  const DeliveryPaymentOrder({
+    required this.order,
+    required this.collectionLimit,
+  });
+}
 
 class PaymentScreen extends StatefulWidget {
   final Account account;
   final OrderDetails order;
   final List<Map<String, dynamic>> scannedBottles;
   final RiderService? riderService;
+  final bool returnToConfirmation;
+  final bool returnAfterPayment;
+  final double? collectionLimit;
+  final List<DeliveryPaymentOrder>? deliveryOrders;
+  final Future<Map<String, dynamic>?> Function()? collectAcknowledgement;
 
   const PaymentScreen({
     super.key,
@@ -23,6 +40,11 @@ class PaymentScreen extends StatefulWidget {
     required this.order,
     required this.scannedBottles,
     this.riderService,
+    this.returnToConfirmation = false,
+    this.returnAfterPayment = false,
+    this.collectionLimit,
+    this.deliveryOrders,
+    this.collectAcknowledgement,
   });
 
   @override
@@ -45,7 +67,20 @@ class _PaymentScreenState extends State<PaymentScreen> {
   bool _finished = false;
   bool _loadingBalance = true;
   double? _remainingBalance;
+  OrderDetails? _billingOrder;
   String? _balanceError;
+  final Map<int, double> _orderLimits = {};
+
+  Map<int, double> _allocate(double amount) {
+    var cents = amount.isFinite ? (amount * 100).round() : 0;
+    final result = <int, double>{};
+    for (final entry in _orderLimits.entries) {
+      final applied = cents.clamp(0, (entry.value * 100).round());
+      cents -= applied;
+      result[entry.key] = applied / 100;
+    }
+    return result;
+  }
 
   @override
   void initState() {
@@ -59,17 +94,51 @@ class _PaymentScreenState extends State<PaymentScreen> {
       _balanceError = null;
     });
     try {
+      if (widget.deliveryOrders != null) {
+        final limits = <int, double>{};
+        for (final entry in widget.deliveryOrders!) {
+          final current = await _riderService.getOrderDetails(
+            orderId: entry.order.orderId,
+            accId: widget.account.accId,
+          );
+          final balance =
+              (entry.collectionLimit -
+                      (current.paidAmount - entry.order.paidAmount))
+                  .clamp(0.0, double.infinity);
+          if (!balance.isFinite) {
+            throw Exception('Remaining balance is unavailable.');
+          }
+          limits[entry.order.orderId] = (balance * 100).round() / 100;
+        }
+        if (!mounted) return;
+        setState(() {
+          _orderLimits
+            ..clear()
+            ..addAll(limits);
+          _remainingBalance = limits.values.fold<double>(
+            0,
+            (sum, value) => sum + value,
+          );
+        });
+        return;
+      }
       final order = await _riderService.getOrderDetails(
         orderId: widget.order.orderId,
         accId: widget.account.accId,
       );
-      final balance = order.outstandingAmount;
+      final balance = widget.returnToConfirmation
+          ? ((widget.collectionLimit ??
+                        (order.totalAmount - widget.order.paidAmount)) -
+                    (order.paidAmount - widget.order.paidAmount))
+                .clamp(0.0, double.infinity)
+          : order.outstandingAmount;
       if (balance == null || !balance.isFinite || balance < 0) {
         throw Exception('Remaining balance is unavailable. Please try again.');
       }
       if (!mounted) return;
       setState(() {
         _remainingBalance = balance;
+        _billingOrder = order;
       });
     } catch (error) {
       if (mounted) {
@@ -152,6 +221,16 @@ class _PaymentScreenState extends State<PaymentScreen> {
     });
 
     try {
+      if (widget.returnToConfirmation) {
+        await _returnDecision(<String, dynamic>{
+          'amount': amount,
+          'type': _paymentType,
+          'receipt': _receiptImage,
+          'notes': _notesController.text.trim(),
+          if (widget.deliveryOrders != null) 'allocations': _allocate(amount),
+        });
+        return;
+      }
       final result = await _riderService.createPayment(
         accId: widget.account.accId,
         orderId: widget.order.orderId,
@@ -168,7 +247,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
       if (!mounted) return;
 
       _showMessage(
-        'Payment Failed',
+        e is PaymentPendingException
+            ? 'Payment status unconfirmed'
+            : 'Payment Failed',
         e.toString().replaceFirst('Exception: ', ''),
       );
     } finally {
@@ -187,10 +268,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('Skip Payment?'),
-        content: const Text(
-          'No payment will be recorded. '
-          'The delivered bottles may remain unpaid or outstanding. '
-          'The delivery has already been submitted.',
+        content: Text(
+          widget.returnToConfirmation
+              ? 'No payment will be recorded. Any outstanding balance remains due. Continue to customer acknowledgement.'
+              : 'No payment will be recorded. Any outstanding balance remains due. The delivery has already been submitted.',
         ),
         actions: [
           TextButton(
@@ -206,6 +287,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
     );
 
     if (confirmed != true || !mounted) return;
+
+    if (widget.returnToConfirmation) {
+      await _finishAndReturn();
+      return;
+    }
 
     final isPartial = widget.scannedBottles.length < widget.order.totalQuantity;
     await _showMessage(
@@ -258,11 +344,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
             ],
             const SizedBox(height: AppSpacing.md),
             Text(
-              'Paid: â‚±${paidAmount.toStringAsFixed(2)}',
+              'Paid: \u20B1${paidAmount.toStringAsFixed(2)}',
               style: AppTextStyles.body,
             ),
             Text(
-              'Outstanding: â‚±${outstanding.toStringAsFixed(2)}',
+              'Outstanding: \u20B1${outstanding.toStringAsFixed(2)}',
               style: AppTextStyles.body,
             ),
             const SizedBox(height: AppSpacing.sm),
@@ -286,7 +372,19 @@ class _PaymentScreenState extends State<PaymentScreen> {
   Future<void> _finishAndReturn() async {
     if (!mounted || _finished) return;
 
+    if (widget.returnToConfirmation) {
+      await _returnDecision(<String, dynamic>{
+        if (widget.deliveryOrders != null) 'allocations': _allocate(0),
+      });
+      return;
+    }
+
     _finished = true;
+
+    if (widget.returnAfterPayment) {
+      Navigator.pop(context, true);
+      return;
+    }
 
     // Do not call completeDelivery() here.
     // DeliveryConfirmationScreen already committed the delivery.
@@ -294,6 +392,27 @@ class _PaymentScreenState extends State<PaymentScreen> {
     // Return to the root screen so the rider does not accidentally
     // submit the same delivery again by navigating backwards.
     Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
+  Future<void> _returnDecision(Map<String, dynamic> payment) async {
+    setState(() => _isProcessing = true);
+    try {
+      final collect = widget.collectAcknowledgement;
+      if (collect != null) {
+        final acknowledgement = await collect();
+        if (!mounted || acknowledgement == null) return;
+        payment['acknowledgement'] = acknowledgement;
+      }
+      if (!mounted) return;
+      // Re-enable this route before popping it after the acknowledgement closes.
+      setState(() => _isProcessing = false);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      _finished = true;
+      Navigator.pop(context, payment);
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
   }
 
   Future<void> _showMessage(String title, String message) async {
@@ -317,6 +436,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
   @override
   Widget build(BuildContext context) {
     const blue = Color(0xFF087DA9);
+    final balanceLoaded =
+        !_loadingBalance && _balanceError == null && _remainingBalance != null;
+    final nothingDue = balanceLoaded && _remainingBalance! <= 0;
     final canPay =
         !_isProcessing &&
         !_finished &&
@@ -365,7 +487,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Order #${widget.order.orderId}',
+                              widget.deliveryOrders == null
+                                  ? 'Order #${widget.order.orderId}'
+                                  : '${widget.deliveryOrders!.length} orders · ${widget.order.customerName}',
                               style: const TextStyle(
                                 color: Color(0xFFB8E6F5),
                                 fontSize: 12,
@@ -394,9 +518,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
                                 padding: EdgeInsets.symmetric(vertical: 8),
                                 child: SizedBox(
                                   width: 120,
-                                  child: LinearProgressIndicator(
+                                  child: Skeleton(
+                                    height: 8,
                                     color: Colors.white,
-                                    backgroundColor: Color(0xFF438EAC),
                                   ),
                                 ),
                               )
@@ -425,6 +549,41 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (widget.deliveryOrders != null &&
+                        _balanceError == null &&
+                        !_loadingBalance &&
+                        !nothingDue) ...[
+                      const Text('Payment applies to oldest orders first.'),
+                      for (final entry in _orderLimits.entries)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            'Order #${entry.key}: due \u20B1${entry.value.toStringAsFixed(2)} · '
+                            'payment \u20B1${_allocate(double.tryParse(_amountController.text) ?? 0)[entry.key]!.toStringAsFixed(2)}',
+                          ),
+                        ),
+                      TextButton(
+                        onPressed: !_isProcessing
+                            ? () => setState(
+                                () => _amountController.text =
+                                    _remainingBalance!.toStringAsFixed(2),
+                              )
+                            : null,
+                        child: const Text('Pay full amount'),
+                      ),
+                    ],
+                    if (_billingOrder != null) ...[
+                      Text(
+                        'Order total: \u20B1${_billingOrder!.totalAmount.toStringAsFixed(2)}',
+                        style: AppTextStyles.body,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Includes delivery fee: \u20B1${_billingOrder!.deliveryFee.toStringAsFixed(2)}',
+                        style: AppTextStyles.bodySecondary,
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     if (_balanceError != null) ...[
                       Text(
                         _balanceError!,
@@ -438,120 +597,121 @@ class _PaymentScreenState extends State<PaymentScreen> {
                         ),
                       ),
                     ],
-                    _label('Payment method'),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: _method('Cash', 'CASH')),
-                        const SizedBox(width: 8),
-                        Expanded(child: _method('GCash', 'GCASH')),
-                        const SizedBox(width: 8),
-                        Expanded(child: _method('Bank', 'BANK_TRANSFER')),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    _label('Amount received (₱)'),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _amountController,
-                      enabled:
-                          !_isProcessing &&
-                          !_loadingBalance &&
-                          _balanceError == null,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: _input('Enter amount'),
-                    ),
-                    const SizedBox(height: 16),
-                    _label('Note (optional)'),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _notesController,
-                      enabled: !_isProcessing,
-                      minLines: 1,
-                      maxLines: 3,
-                      decoration: _input('Add a note'),
-                    ),
-                    if (_paymentType != 'CASH') ...[
-                      const SizedBox(height: 14),
-                      if (_receiptImage != null) ...[
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(16),
-                          child: Image.file(
-                            _receiptImage!,
-                            height: 160,
-                            width: double.infinity,
-                            fit: BoxFit.cover,
-                          ),
+                    if (nothingDue)
+                      const Text('No payment is due for this order.')
+                    else if (balanceLoaded) ...[
+                      _label('Payment method'),
+                      const SizedBox(height: 8),
+                      Row(children: [Expanded(child: _method('Cash', 'CASH'))]),
+                      const SizedBox(height: 16),
+                      _label('Amount received (₱)'),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _amountController,
+                        onChanged: (_) => setState(() {}),
+                        enabled:
+                            !_isProcessing &&
+                            !_loadingBalance &&
+                            _balanceError == null,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
                         ),
-                        const SizedBox(height: 10),
-                      ],
-                      CustomPaint(
-                        painter: _ReceiptBorderPainter(),
-                        child: Material(
-                          color: Colors.transparent,
-                          child: InkWell(
+                        decoration: _input('Enter amount'),
+                      ),
+                      const SizedBox(height: 16),
+                      _label('Note (optional)'),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _notesController,
+                        enabled: !_isProcessing,
+                        minLines: 1,
+                        maxLines: 3,
+                        decoration: _input('Add a note'),
+                      ),
+                      if (_paymentType != 'CASH') ...[
+                        const SizedBox(height: 14),
+                        if (_receiptImage != null) ...[
+                          ClipRRect(
                             borderRadius: BorderRadius.circular(16),
-                            onTap: _isProcessing ? null : _takeReceiptPhoto,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 22,
-                                horizontal: 12,
-                              ),
-                              child: Column(
-                                children: [
-                                  const Icon(
-                                    Icons.camera_alt_outlined,
-                                    color: blue,
-                                    size: 24,
-                                  ),
-                                  const SizedBox(height: 7),
-                                  Text(
-                                    _receiptImage == null
-                                        ? 'Add receipt photo'
-                                        : 'Retake receipt photo',
-                                    style: const TextStyle(
+                            child: Image.file(
+                              _receiptImage!,
+                              height: 160,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        CustomPaint(
+                          painter: _ReceiptBorderPainter(),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: _isProcessing ? null : _takeReceiptPhoto,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 22,
+                                  horizontal: 12,
+                                ),
+                                child: Column(
+                                  children: [
+                                    const Icon(
+                                      Icons.camera_alt_outlined,
                                       color: blue,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13,
+                                      size: 24,
                                     ),
-                                  ),
-                                  if (_paymentType != 'CASH') ...[
-                                    const SizedBox(height: 4),
-                                    const Text(
-                                      'Required for this payment method',
-                                      style: TextStyle(
-                                        color: Color(0xFF71869A),
-                                        fontSize: 11,
+                                    const SizedBox(height: 7),
+                                    Text(
+                                      _receiptImage == null
+                                          ? 'Add receipt photo'
+                                          : 'Retake receipt photo',
+                                      style: const TextStyle(
+                                        color: blue,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13,
                                       ),
                                     ),
+                                    if (_paymentType != 'CASH') ...[
+                                      const SizedBox(height: 4),
+                                      const Text(
+                                        'Required for this payment method',
+                                        style: TextStyle(
+                                          color: Color(0xFF71869A),
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: blue,
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size.fromHeight(52),
-                        elevation: 3,
-                        shadowColor: blue.withValues(alpha: .3),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
+                      ],
+                      const SizedBox(height: 14),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: blue,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size.fromHeight(52),
+                          elevation: 3,
+                          shadowColor: blue.withValues(alpha: .3),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: canPay ? _submitPayment : null,
+                        child: Text(
+                          _isProcessing
+                              ? 'Saving and checking payment...'
+                              : (widget.returnToConfirmation
+                                    ? 'Continue to acknowledgement'
+                                    : 'Save payment'),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
-                      onPressed: canPay ? _submitPayment : null,
-                      child: Text(
-                        _isProcessing ? 'Saving payment...' : 'Save payment',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
+                    ],
                     const SizedBox(height: 10),
                     OutlinedButton(
                       style: OutlinedButton.styleFrom(
@@ -565,10 +725,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
                       ),
                       onPressed: _isProcessing || _finished
                           ? null
-                          : _skipPayment,
-                      child: const Text(
-                        'Continue without payment',
-                        style: TextStyle(fontWeight: FontWeight.w600),
+                          : (nothingDue ? _finishAndReturn : _skipPayment),
+                      child: Text(
+                        nothingDue ? 'Continue' : 'Continue without payment',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                     ),
                   ],

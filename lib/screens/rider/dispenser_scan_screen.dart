@@ -1,3 +1,4 @@
+import '../../widgets/common/skeleton.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -361,7 +362,7 @@ class _DispenserScanScreenState extends State<DispenserScanScreen> {
                     if (_loadingInventory)
                       const Padding(
                         padding: EdgeInsets.only(bottom: 14),
-                        child: LinearProgressIndicator(color: blue),
+                        child: Skeleton(height: 8, color: blue),
                       ),
                     if (_data != null) ...[
                       LayoutBuilder(
@@ -747,7 +748,7 @@ class _DispenserScanScreenState extends State<DispenserScanScreen> {
                 ? const SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: Skeleton(strokeWidth: 2),
                   )
                 : Icon(
                     _action == 'MAINTENANCE'

@@ -1,3 +1,7 @@
+import '../../widgets/common/skeleton.dart';
+
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../models/account.dart';
@@ -6,6 +10,7 @@ import '../../models/order_details.dart';
 import '../../theme/app_sizes.dart';
 
 import '../../services/rider_service.dart';
+import 'delivery_completion_screen.dart';
 
 import 'payment_screen.dart';
 import 'receipt_acknowledgement_screen.dart';
@@ -120,19 +125,34 @@ class _DeliveryConfirmationScreenState
       return;
     }
 
-    final acknowledgement = await Navigator.push<Map<String, dynamic>>(
+    final paymentCompleted = await Navigator.push<Map<String, dynamic>>(
       context,
       MaterialPageRoute(
-        builder: (_) => ReceiptAcknowledgementScreen(
-          riderName: widget.account.accName,
-          accId: widget.account.accId,
-          orderId: widget.order.orderId,
-          bottleCount: scannedCount,
-          pickup: false,
+        builder: (_) => PaymentScreen(
+          account: widget.account,
+          order: widget.order,
+          scannedBottles: widget.scannedBottles,
+          returnToConfirmation: true,
+          collectAcknowledgement: () => Navigator.push<Map<String, dynamic>>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ReceiptAcknowledgementScreen(
+                initialReceiverName: widget.order.customerName,
+                riderName: widget.account.accName,
+                accId: widget.account.accId,
+                orderId: widget.order.orderId,
+                bottleCount: scannedCount,
+                pickup: false,
+              ),
+            ),
+          ),
         ),
       ),
     );
-    if (acknowledgement == null || !mounted) return;
+    if (paymentCompleted == null || !mounted) return;
+    final acknowledgement = Map<String, dynamic>.from(
+      paymentCompleted['acknowledgement'] as Map,
+    );
     setState(() => _isSubmitting = true);
 
     try {
@@ -149,41 +169,40 @@ class _DeliveryConfirmationScreenState
         incompleteReason: _isPartialDelivery ? incompleteReason : null,
       );
 
+      String? paymentError;
+      if (paymentCompleted['amount'] != null) {
+        try {
+          await riderService.createPayment(
+            accId: widget.account.accId,
+            orderId: widget.order.orderId,
+            paymentAmount: paymentCompleted['amount'] as double,
+            paymentType: paymentCompleted['type'] as String,
+            receiptImage: paymentCompleted['receipt'] as File?,
+            notes: paymentCompleted['notes'] as String?,
+          );
+          if (!mounted) return;
+        } catch (error) {
+          paymentError = error.toString().replaceFirst('Exception: ', '');
+        }
+      }
       if (!mounted) return;
 
-      await _showMessage(
+      await showDeliveryCompletionScreen(
+        context: context,
+        riderService: riderService,
+        accId: widget.account.accId,
+        orderIds: [widget.order.orderId],
         title: _isPartialDelivery
             ? 'Partial Delivery Saved'
             : 'Delivery Completed',
-        message: _isPartialDelivery
-            ? 'Order #${widget.order.orderId}: $scannedCount of $orderedCount '
-                  'bottles delivered. The incomplete delivery was recorded successfully.'
-            : 'Order #${widget.order.orderId} was delivered successfully.',
-      );
-
-      if (!mounted) return;
-
-      /*
-       * The delivery is now recorded. Do not complete it a second time
-       * from PaymentScreen.
-       *
-       * If payment remains outstanding, open the payment screen.
-       * Otherwise, return to the rider's first screen.
-       */
-      if (widget.order.paymentStatus == 'PAID') {
-        Navigator.popUntil(context, (route) => route.isFirst);
-        return;
-      }
-
-      await Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => PaymentScreen(
-            account: widget.account,
-            order: widget.order,
-            scannedBottles: widget.scannedBottles,
-          ),
-        ),
+        message:
+            (paymentError == null
+                ? ''
+                : 'Payment needs attention: $paymentError. Check Pending Payments before recording another payment.\n\n') +
+            (_isPartialDelivery
+                ? 'Order #${widget.order.orderId}: $scannedCount of $orderedCount '
+                      'bottles delivered. The incomplete delivery was recorded successfully.'
+                : 'Order #${widget.order.orderId} was delivered successfully.'),
       );
     } catch (e) {
       if (!mounted) return;
@@ -445,9 +464,7 @@ class _DeliveryConfirmationScreenState
                                   SizedBox(
                                     width: 16,
                                     height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
+                                    child: Skeleton(strokeWidth: 2),
                                   ),
                                   SizedBox(width: 10),
                                   Text('Saving delivery...'),

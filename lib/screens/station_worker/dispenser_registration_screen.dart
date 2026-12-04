@@ -1,3 +1,4 @@
+import '../../widgets/common/skeleton.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/account.dart';
@@ -234,7 +235,7 @@ class _DispenserRegistrationScreenState
                     ? const SizedBox(
                         width: 20,
                         height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: Skeleton(strokeWidth: 2),
                       )
                     : const Icon(Icons.save_outlined),
                 label: Text(_busy ? 'Registering...' : 'Register Dispenser'),

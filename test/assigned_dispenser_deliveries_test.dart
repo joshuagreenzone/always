@@ -49,7 +49,10 @@ void main() {
     expect(find.text('Dispenser Delivery'), findsNothing);
     expect(find.text('DSP-001'), findsNothing);
     expect(find.text('Scan Dispenser Delivery'), findsNothing);
-    expect(find.text('No assigned deliveries.'), findsOneWidget);
+    expect(
+      find.text('No deliveries match the current filters.'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }

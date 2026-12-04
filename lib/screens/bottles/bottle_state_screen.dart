@@ -1,3 +1,4 @@
+import '../../widgets/common/skeleton.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -126,7 +127,7 @@ class _BottleStateScreenState extends State<BottleStateScreen> {
             icon: const Icon(Icons.qr_code_scanner),
             label: const Text('Scan bottle QR'),
           ),
-          if (_busy) const LinearProgressIndicator(),
+          if (_busy) const Skeleton(height: 8),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),

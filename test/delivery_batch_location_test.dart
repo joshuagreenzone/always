@@ -80,7 +80,7 @@ Future<void> prepareBatch(WidgetTester tester) async {
   expect(find.text('Choose bottle ownership'), findsOneWidget);
   await tester.tap(find.text('All Customer'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Continue to skip-scan reason'));
+  await tester.tap(find.text('Continue'));
   await tester.pumpAndSettle();
   expect(find.text('A step was skipped'), findsOneWidget);
   await tester.enterText(

@@ -9,7 +9,101 @@ BarcodeCapture qr(String value) => BarcodeCapture(
   barcodes: [Barcode(rawValue: value, format: BarcodeFormat.qrCode)],
 );
 
+class FailingCamera extends MobileScannerController {
+  FailingCamera() : super(autoStart: false);
+  int attempts = 0;
+  @override
+  Future<void> start({
+    CameraFacing? cameraDirection,
+    CameraLensType? cameraLensType,
+  }) async {
+    attempts++;
+    throw StateError('Camera did not start');
+  }
+
+  @override
+  Future<void> stop() async {}
+}
+
 void main() {
+  testWidgets(
+    'scanner stream failure offers recovery instead of a black preview',
+    (tester) async {
+      final controller = FailingCamera();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 260,
+              child: BottleScannerView(
+                controller: controller,
+                onDetect: (_) async {},
+              ),
+            ),
+          ),
+        ),
+      );
+      tester
+          .widget<MobileScanner>(find.byType(MobileScanner))
+          .onDetectError(
+            StateError('Camera stream failed'),
+            StackTrace.current,
+          );
+      await tester.pumpAndSettle();
+      expect(find.text('Camera unavailable'), findsOneWidget);
+      expect(
+        find.textContaining('Your scanned bottles are kept.'),
+        findsOneWidget,
+      );
+      expect(find.text('Try Again'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await controller.dispose();
+    },
+  );
+  testWidgets(
+    'camera errors show a recovery panel and retry failures stay visible',
+    (tester) async {
+      final controller = FailingCamera();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 260,
+              child: BottleScannerView(
+                controller: controller,
+                onDetect: (_) async {},
+              ),
+            ),
+          ),
+        ),
+      );
+      controller.value = controller.value.copyWith(
+        isInitialized: true,
+        error: const MobileScannerException(
+          errorCode: MobileScannerErrorCode.permissionDenied,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Camera unavailable'), findsOneWidget);
+      expect(find.text('Try Again'), findsOneWidget);
+      await tester.ensureVisible(find.text('Try Again'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Try Again'));
+      await tester.pumpAndSettle();
+      expect(controller.attempts, 1);
+      expect(find.text('Camera unavailable'), findsOneWidget);
+      expect(
+        find.text(
+          'Unable to start the camera. Check camera permissions and try again.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await controller.dispose();
+    },
+  );
   testWidgets(
     'serializes scans and accepts the next bottle without a cooldown',
     (tester) async {
@@ -85,8 +179,9 @@ void main() {
       await tester.pump();
       expect(scans, 0);
       expect(tester.takeException(), isNull);
-      expect(find.byTooltip('Toggle torch'), findsOneWidget);
-      expect(find.byTooltip('Switch camera'), findsOneWidget);
+      expect(find.byTooltip('Toggle torch'), findsNothing);
+      expect(find.byTooltip('Switch camera'), findsNothing);
+      expect(find.text('Scanner paused'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       await controller.dispose();
     },

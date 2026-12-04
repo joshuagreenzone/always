@@ -16,8 +16,9 @@ class BottleRepairPart {
 }
 
 class BottleCondition {
-  static const states = ['HEALTHY', 'MISSING', 'DAMAGED'];
+  static const states = ['HEALTHY', 'MISSING', 'DAMAGED', 'RETIRED'];
 
+  final int bottleId;
   final String bottleNumber;
   final String bottleOwner;
 
@@ -31,6 +32,7 @@ class BottleCondition {
   final bool needsRefillAfterRecovery;
 
   const BottleCondition({
+    this.bottleId = 0,
     required this.bottleNumber,
     this.bottleOwner = 'COMPANY',
     required this.condition,
@@ -42,6 +44,7 @@ class BottleCondition {
   });
 
   bool get isHealthy => condition == 'HEALTHY';
+  bool get isUsable => condition == 'HEALTHY' || condition == 'DAMAGED';
 
   factory BottleCondition.fromJson(Map<String, dynamic> json) {
     final condition = json['condition']?.toString();
@@ -49,6 +52,7 @@ class BottleCondition {
       throw const FormatException('Invalid bottle state returned by server.');
     }
     return BottleCondition(
+      bottleId: int.tryParse(json['bottleId']?.toString() ?? '') ?? 0,
       bottleOwner: json['bottleOwner']?.toString() ?? 'COMPANY',
       bottleNumber: json['bottleNumber'].toString(),
       condition: condition!,
