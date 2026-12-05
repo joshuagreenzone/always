@@ -117,7 +117,8 @@ class LoadTripSummary extends StatelessWidget {
 
 class LoadTripHistory extends StatelessWidget {
   final List<Map<String, dynamic>> trips;
-  const LoadTripHistory({super.key, required this.trips});
+  final int? openBatchId;
+  const LoadTripHistory({super.key, required this.trips, this.openBatchId});
 
   @override
   Widget build(BuildContext context) => Column(
@@ -169,14 +170,22 @@ class LoadTripHistory extends StatelessWidget {
             ],
           ),
         ),
-      ...trips.map((trip) => _TripCard(trip: trip)),
+      ...trips.map(
+        (trip) => _TripCard(
+          trip: trip,
+          isOpen:
+              openBatchId != null &&
+              int.tryParse('${trip['batchId']}') == openBatchId,
+        ),
+      ),
     ],
   );
 }
 
 class _TripCard extends StatelessWidget {
   final Map<String, dynamic> trip;
-  const _TripCard({required this.trip});
+  final bool isOpen;
+  const _TripCard({required this.trip, required this.isOpen});
 
   @override
   Widget build(BuildContext context) {
@@ -237,6 +246,8 @@ class _TripCard extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
+                    if (isOpen)
+                      const _TripTag(label: 'Open', icon: Icons.lock_open),
                     _TripTag(
                       label: '$total ${total == 1 ? 'bottle' : 'bottles'}',
                       icon: Icons.water_drop_outlined,

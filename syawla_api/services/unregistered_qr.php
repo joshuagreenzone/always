@@ -72,9 +72,9 @@ function saveUnregisteredQr(PDO $db, string $number, int $accId, int $typeId = 0
     }
     if (!$id) {
         $stmt = $db->prepare("INSERT INTO bottles
-            (BottleNumber, BottleTypeID, BottleBrand, BottleRegDateTime, BottleOwner)
-            VALUES (?, ?, 'Unregistered QR', NOW(), ?)");
-        $stmt->execute([$number, $typeId, $bottleOwner ?? 'COMPANY']);
+            (BottleNumber, BottleTypeID, BottleBrand, BottleRegDateTime, BottleOwner, BottleCost)
+            VALUES (?, ?, 'Unregistered QR', NOW(), 'COMPANY', 0)");
+        $stmt->execute([$number, $typeId]);
         $id = (int) $db->lastInsertId();
     } elseif (empty($bottle['BottleTypeID'])) {
         $db->prepare('UPDATE bottles SET BottleTypeID = ? WHERE BottleID = ?')->execute([$typeId, $id]);
@@ -89,7 +89,7 @@ function saveUnregisteredQr(PDO $db, string $number, int $accId, int $typeId = 0
 function isUnassignedPickup(PDO $db, int $id, int $accId): bool
 {
     $stmt = $db->prepare('SELECT e.EventType, e.OrderID, e.DeliveryID, e.AccID
-        FROM bottle_scan_event e JOIN unregistered_qrs u ON u.BottleID = e.BottleID
+        FROM bottle_scan_event e
         WHERE e.BottleID = ? ORDER BY e.ScanDateTime DESC, e.ScanEventID DESC LIMIT 1');
     $stmt->execute([$id]);
     $event = $stmt->fetch(PDO::FETCH_ASSOC);

@@ -482,13 +482,26 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
     final remaining =
         _order!.deliveredBottleCount -
         _alreadyPickedUpCount -
-        _scannedBottles.length;
+        _scannedBottles
+            .where(
+              (item) =>
+                  !(item.lookup!.unassignedPickupEligible ||
+                      item.lookup!.isNewUnregistered),
+            )
+            .length;
 
     return remaining < 0 ? 0 : remaining;
   }
 
   int get _currentPickedUpCount {
-    return _alreadyPickedUpCount + _scannedBottles.length;
+    return _alreadyPickedUpCount +
+        _scannedBottles
+            .where(
+              (item) =>
+                  !(item.lookup!.unassignedPickupEligible ||
+                      item.lookup!.isNewUnregistered),
+            )
+            .length;
   }
 
   Future<void> _handleScan(BarcodeCapture capture) async {
@@ -525,13 +538,8 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
       ]);
       if (!mounted) return;
       final lookup = results.first as ScanLookup;
-      PickupOrder? matched;
-      if (!(lookup.isNewUnregistered && _order == null)) {
-        if (_order == null && _scannedBottles.isNotEmpty) {
-          throw Exception(
-            'Finish this unregistered pickup batch before scanning bottles from an assigned order.',
-          );
-        }
+      PickupOrder? matched = _order;
+      if (!lookup.unassignedPickupEligible && !lookup.isNewUnregistered) {
         matched = await _riderService.getPickupOrderForBottle(
           widget.account.accId,
           bottleNumber,
@@ -732,8 +740,22 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
       final result = await _riderService.completePickup(
         acknowledgement: acknowledgementData,
         accId: widget.account.accId,
-        orderId: _order?.orderId ?? 0,
-        deliveryId: _order?.deliveryId ?? 0,
+        orderId:
+            _scannedBottles.every(
+              (item) =>
+                  item.lookup!.unassignedPickupEligible ||
+                  item.lookup!.isNewUnregistered,
+            )
+            ? 0
+            : (_order?.orderId ?? 0),
+        deliveryId:
+            _scannedBottles.every(
+              (item) =>
+                  item.lookup!.unassignedPickupEligible ||
+                  item.lookup!.isNewUnregistered,
+            )
+            ? 0
+            : (_order?.deliveryId ?? 0),
         bottles: _scannedBottles
             .map(
               (item) => {
@@ -761,7 +783,7 @@ class _PickupScanScreenState extends State<PickupScanScreen> {
         });
         await _showMessage(
           'Pickup Completed',
-          '$count unregistered bottles picked up. You can unload them at the station.',
+          '$count bottles picked up without an order assignment. You can unload them at the station.',
         );
         if (mounted) Navigator.pop(context, true);
         return;

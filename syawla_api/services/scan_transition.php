@@ -8,6 +8,19 @@ const SCAN_EXPECTED_PREVIOUS = [
     'REFILL_SCAN' => 'UNLOAD_SCAN',
 ];
 
+function firstScanTransition(string $eventType): array
+{
+    if (!isset(SCAN_EXPECTED_PREVIOUS[$eventType])) {
+        throw new InvalidArgumentException('Invalid scan type.');
+    }
+    return [
+        'isCycleJump' => false,
+        'previousScanEventId' => null,
+        'previousEventType' => null,
+        'expectedPreviousEventType' => SCAN_EXPECTED_PREVIOUS[$eventType],
+    ];
+}
+
 function requireRiderScanOwnership(PDO $db, int $bottleId, string $eventType, int $accId): void
 {
     if (!in_array($eventType, ['LOAD_SCAN', 'DELIVERY_SCAN', 'PICKUP_SCAN', 'UNLOAD_SCAN'], true)) return;
@@ -64,7 +77,7 @@ function scanTransition(PDO $db, int $bottleId, string $eventType): array
         throw new DomainException('Duplicate scan: this bottle was already scanned for this process within the last 8 hours.');
     }
     $expected = SCAN_EXPECTED_PREVIOUS[$eventType];
-    $jump = $previous ? $previous['EventType'] !== $expected : $eventType !== 'REFILL_SCAN';
+    $jump = $previous && $previous['EventType'] !== $expected;
     return [
         'isCycleJump' => $jump,
         'previousScanEventId' => $previous ? (int) $previous['ScanEventID'] : null,

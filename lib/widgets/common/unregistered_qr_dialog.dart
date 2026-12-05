@@ -4,7 +4,6 @@ import '../../models/bottle_type.dart';
 import '../../services/bottle_service.dart';
 import '../../services/scan_lookup_service.dart';
 import 'refill_bottle_types_dialog.dart';
-import 'bottle_owners_dialog.dart';
 
 Future<Map<String, Map<String, dynamic>>?> prepareUnregisteredBatch({
   required BuildContext context,
@@ -22,23 +21,16 @@ Future<Map<String, Map<String, dynamic>>?> prepareUnregisteredBatch({
       bottleNumbers: transitions.keys.toList(),
       bottleTypes: types,
       subtitle: 'Choose Round or Slim for unregistered bottles',
-      continueLabel: 'Continue to skip-scan reason',
+      continueLabel: 'Continue',
     ),
   );
   if (!context.mounted || assignments == null) return null;
-  final owners = await showDialog<Map<String, String>>(
-    context: context,
-    barrierDismissible: false,
-    builder: (_) =>
-        BottleOwnersDialog(bottleNumbers: transitions.keys.toList()),
-  );
-  if (!context.mounted || owners == null) return null;
   return {
     for (final entry in transitions.entries)
       entry.key: {
         ...entry.value,
         'bottleTypeId': assignments[entry.key]!.bottleTypeId,
-        'bottleOwner': owners[entry.key],
+        'bottleOwner': 'COMPANY',
       },
   };
 }

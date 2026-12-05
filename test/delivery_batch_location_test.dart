@@ -75,11 +75,6 @@ Future<void> prepareBatch(WidgetTester tester) async {
   await tester.ensureVisible(find.text('Select all'));
   await tester.tap(find.text('Select all'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Continue to skip-scan reason'));
-  await tester.pumpAndSettle();
-  expect(find.text('Choose bottle ownership'), findsOneWidget);
-  await tester.tap(find.text('All Customer'));
-  await tester.pumpAndSettle();
   await tester.tap(find.text('Continue'));
   await tester.pumpAndSettle();
   expect(find.text('A step was skipped'), findsOneWidget);
@@ -189,8 +184,8 @@ void main() {
       expect(find.text('Use signed acknowledgement'), findsNothing);
       expect(service.saved, hasLength(2));
       expect(service.saved!.map((b) => b['bottleOwner']), [
-        'CUSTOMER',
-        'CUSTOMER',
+        'COMPANY',
+        'COMPANY',
       ]);
       expect(service.saved!.map((b) => b['jumpReason']), [
         'One reason for the whole batch',
@@ -373,8 +368,8 @@ void main() {
       );
       if (unknown) {
         expect(confirmation.scannedBottles.map((b) => b['bottleOwner']), [
-          'CUSTOMER',
-          'CUSTOMER',
+          'COMPANY',
+          'COMPANY',
         ]);
       }
       if (!unknown) {

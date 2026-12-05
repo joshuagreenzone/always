@@ -413,6 +413,13 @@ try {
         $bottleId = (int) $bottle['BottleID'];
         requireHealthyBottle($db, $bottleId, true);
 
+        $unassigned = $db->prepare('SELECT 1 FROM bottles b WHERE b.BottleID = ? AND NOT EXISTS (SELECT 1 FROM order_delivery_transaction t WHERE t.BottleID = b.BottleID)');
+        $unassigned->execute([$bottleId]);
+        if ($unassigned->fetchColumn()) {
+            saveUnassignedPickupBatch($db, $accId, [$pendingBottle]);
+            continue;
+        }
+
         /*
          * Confirm that this bottle was delivered on this delivery.
          */

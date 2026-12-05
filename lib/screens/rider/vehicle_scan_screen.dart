@@ -1,5 +1,3 @@
-import '../../widgets/common/skeleton.dart';
-
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -18,8 +16,8 @@ import '../../theme/app_colors.dart';
 import '../../widgets/common/bottle_condition_dialog.dart';
 import '../../widgets/common/bottle_scanner_view.dart';
 import '../../widgets/common/rider_scan_card.dart';
+import '../../widgets/common/skeleton.dart';
 import '../../widgets/common/load_trip_history.dart';
-import '../../widgets/common/load_batch_picker.dart';
 import '../../widgets/common/scan_jump_dialog.dart';
 
 class VehicleScanScreen extends StatefulWidget {
@@ -59,6 +57,7 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
   int _tripsToday = 0;
   Map<String, dynamic>? _loadContext;
   int? _targetBatchId;
+  bool _createNewBatch = false;
   final Set<String> _carried = {};
   late bool _loadReady = widget.returning;
   final String _requestKey = List.generate(
@@ -67,6 +66,7 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
   ).join();
   bool _busy = false;
   bool _viewVehicle = false;
+  bool _viewBatches = false;
   bool _camera = false;
   bool _loadingInventory = true;
   bool _refreshing = false;
@@ -123,16 +123,6 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
           );
         }
         final openId = int.tryParse('${data['openBatchId']}');
-        final proceed = await showDialog<bool>(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) => LoadBatchPicker(trips: _trips, openId: openId),
-        );
-        if (!mounted) return;
-        if (proceed != true) {
-          if (Navigator.canPop(context)) Navigator.pop(context);
-          return;
-        }
         final snapshot = Map<String, dynamic>.from(data['loadContext']);
         final previous = (snapshot['bottles'] as List)
             .map((b) => Map<String, dynamic>.from(b))
@@ -202,6 +192,67 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
   }
 
   String _message(Object e) => e.toString().replaceFirst('Exception: ', '');
+
+  Future<void> _startNewBatch() async {
+    if (_busy || _pending.isNotEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final data = await _service.getInventory(widget.account.accId);
+      if (!mounted) return;
+      if (data['loadContext'] is! Map || !data.containsKey('openBatchId')) {
+        throw Exception('Update the mobile API to support loading batches.');
+      }
+      final snapshot = Map<String, dynamic>.from(data['loadContext']);
+      final previous = (snapshot['bottles'] as List)
+          .map((b) => Map<String, dynamic>.from(b))
+          .toList();
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Create new batch?'),
+          content: Text(
+            previous.isEmpty
+                ? 'A new batch will be created when you save the next load.'
+                : 'The ${_bottles(previous.length)} still in your vehicle will be carried into the new batch:\n\n${previous.map((b) => b['bottleNumber']).join('\n')}\n\nThe new batch is created when you save the load.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      setState(() {
+        _loadContext = snapshot;
+        _targetBatchId = int.tryParse('${data['openBatchId']}');
+        _createNewBatch = true;
+        _loadReady = true;
+        _viewBatches = false;
+        _viewVehicle = false;
+        _inventoryError = null;
+        for (final bottle in previous) {
+          final number = bottle['bottleNumber'].toString();
+          _pending.add(number);
+          _carried.add(number.toLowerCase());
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () =>
+              _inventoryError = 'Could not prepare a new batch. ${_message(e)}',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _toggleCamera() async {
     if (_busy || !_loadReady) return;
@@ -427,6 +478,7 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
         loadContext: widget.returning ? null : _loadContext,
         requestKey: _requestKey,
         targetBatchId: widget.returning ? null : _targetBatchId,
+        createNewBatch: !widget.returning && _createNewBatch,
       );
       if (!mounted) return;
       final count = (result['count'] as num).toInt();
@@ -629,19 +681,50 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
                         true,
                       ),
                     ),
+                    if (!widget.returning) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _loadTab('Batches', false, batches: true),
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 16),
                 if (_loadingInventory) const Skeleton(height: 8),
                 if (_inventoryError != null)
                   _feedback(_inventoryError!, error: true),
-                if (!widget.returning)
+                if (!widget.returning && !_viewBatches)
                   LoadTripSummary(
                     count: _tripsToday,
                     loading: _loadingInventory,
                     onViewTrips: _showTripHistory,
                   ),
-                if (_viewVehicle) ...[
+                if (_viewBatches) ...[
+                  _panel([
+                    Text(
+                      _createNewBatch || _targetBatchId == null
+                          ? 'The next saved load starts a new batch.'
+                          : 'New bottles are added to the latest open batch.',
+                    ),
+                  ]),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: _busy || _pending.isNotEmpty
+                        ? null
+                        : _startNewBatch,
+                    icon: const Icon(Icons.add),
+                    label: const Text('Create new batch'),
+                  ),
+                  if (_pending.isNotEmpty)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Save or remove the scanned bottles before creating a new batch.',
+                      ),
+                    ),
+                  const SizedBox(height: 14),
+                  LoadTripHistory(trips: _trips, openBatchId: _targetBatchId),
+                ] else if (_viewVehicle) ...[
                   if (_current.isEmpty &&
                       !_loadingInventory &&
                       _inventoryError == null)
@@ -993,7 +1076,7 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
         ),
       ],
     ),
-    bottomNavigationBar: _viewVehicle
+    bottomNavigationBar: _viewVehicle || _viewBatches
         ? null
         : SafeArea(
             minimum: const EdgeInsets.fromLTRB(20, 10, 20, 16),
@@ -1025,8 +1108,10 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
           ),
   );
 
-  Widget _loadTab(String label, bool inventory) {
-    final selected = _viewVehicle == inventory;
+  Widget _loadTab(String label, bool inventory, {bool batches = false}) {
+    final selected = batches
+        ? _viewBatches
+        : !_viewBatches && _viewVehicle == inventory;
     return FilledButton(
       style: FilledButton.styleFrom(
         backgroundColor: selected ? const Color(0xFF087DA9) : Colors.white,
@@ -1038,10 +1123,15 @@ class _VehicleScanScreenState extends State<VehicleScanScreen> {
       onPressed: _busy
           ? null
           : () async {
-              if (inventory && _camera) await _toggleCamera();
-              if (mounted) setState(() => _viewVehicle = inventory);
+              if ((inventory || batches) && _camera) await _toggleCamera();
+              if (mounted) {
+                setState(() {
+                  _viewVehicle = inventory;
+                  _viewBatches = batches;
+                });
+              }
             },
-      child: Text(label),
+      child: Text(label, textAlign: TextAlign.center),
     );
   }
 

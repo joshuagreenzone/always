@@ -60,6 +60,7 @@ class _InventoryService extends VehicleBottleService {
   Map<String, dynamic>? savedContext;
   String? savedKey;
   int? savedTargetBatchId;
+  bool? savedCreateNewBatch;
   int? openBatchId;
   List<Map<String, dynamic>> trips = [];
   List<Map<String, dynamic>> carry = [];
@@ -84,6 +85,7 @@ class _InventoryService extends VehicleBottleService {
     Map<String, dynamic>? loadContext,
     String? requestKey,
     int? targetBatchId,
+    bool createNewBatch = false,
   }) async {
     saves++;
     if (failSave) throw Exception('Unable to connect to the server.');
@@ -92,6 +94,7 @@ class _InventoryService extends VehicleBottleService {
     savedContext = loadContext;
     savedKey = requestKey;
     savedTargetBatchId = targetBatchId;
+    savedCreateNewBatch = createNewBatch;
     savedAction = action;
     returned = true;
     return {'count': numbers.length};
@@ -167,10 +170,6 @@ Future<void> _enterBottle(
   WidgetTester tester, [
   String number = 'COLLECTED-2',
 ]) async {
-  if (find.text('Start new batch').evaluate().isNotEmpty) {
-    await tester.tap(find.text('Start new batch'));
-    await tester.pumpAndSettle();
-  }
   await tester.scrollUntilVisible(
     find.text('Enter Bottle Number'),
     160,
@@ -195,6 +194,44 @@ final _account = Account(
 );
 
 void main() {
+  testWidgets('Creating a new batch carries the current vehicle bottles', (
+    tester,
+  ) async {
+    final service = _InventoryService()
+      ..openBatchId = 7
+      ..carry = [
+        {
+          'bottleId': 1,
+          'bottleNumber': 'RG-0001',
+          'scanEventId': 11,
+          'sourceBatchId': 7,
+        },
+      ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: VehicleScanScreen(
+          account: _account,
+          returning: false,
+          service: service,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Batches'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create new batch'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('RG-0001'), findsOneWidget);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review and save loading'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(service.savedCreateNewBatch, isTrue);
+    expect(service.savedTargetBatchId, 7);
+    expect(service.savedNumbers, ['RG-0001']);
+  });
   testWidgets('An open loading batch is shown and receives later scans', (
     tester,
   ) async {
@@ -215,11 +252,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Loading batches'), findsOneWidget);
+    expect(find.text('Load bottles'), findsOneWidget);
+    expect(find.text('Batches'), findsOneWidget);
+    await tester.tap(find.text('Batches'));
+    await tester.pumpAndSettle();
     expect(find.text('120126-1'), findsOneWidget);
     expect(find.text('2 bottles'), findsOneWidget);
     expect(find.text('Open'), findsOneWidget);
-    await tester.tap(find.text('Continue open batch'));
+    await tester.tap(find.text('Load bottles'));
     await tester.pumpAndSettle();
     await _enterBottle(tester);
     await tester.tap(find.text('Review and save loading'));
@@ -320,11 +360,6 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('Select all'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Continue to skip-scan reason'));
-          await tester.pumpAndSettle();
-          expect(find.text('Choose bottle ownership'), findsOneWidget);
-          await tester.tap(find.text('All Customer'));
-          await tester.pumpAndSettle();
           await tester.tap(find.text('Continue'));
           await tester.pumpAndSettle();
           expect(find.text('A step was skipped'), findsOneWidget);
@@ -361,11 +396,11 @@ void main() {
             expect(service.savedJumpDetails!['rg-9999']!['bottleTypeId'], 2);
             expect(
               service.savedJumpDetails!['rg-9999']!['bottleOwner'],
-              'CUSTOMER',
+              'COMPANY',
             );
             expect(
               service.savedJumpDetails!['collected-2']!['bottleOwner'],
-              'CUSTOMER',
+              'COMPANY',
             );
             expect(
               service.savedJumpDetails!['rg-9999']!['jumpReason'],
@@ -409,8 +444,6 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Start new batch'));
         await tester.pumpAndSettle();
         expect(
           find.text('Undelivered bottles from previous batch'),
@@ -564,8 +597,6 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Start new batch'));
       await tester.pumpAndSettle();
       expect(find.text('In vehicle (1)'), findsOneWidget);
       expect(find.text('LOADED-1'), findsNothing);

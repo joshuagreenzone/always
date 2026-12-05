@@ -9,12 +9,14 @@ class ScanLookup {
   final Map<String, dynamic>? vehicle;
   final bool isNewUnregistered;
   final bool isUnregistered;
+  final bool unassignedPickupEligible;
   const ScanLookup(
     this.condition,
     this.transition, {
     this.vehicle,
     this.isNewUnregistered = false,
     this.isUnregistered = false,
+    this.unassignedPickupEligible = false,
   });
 }
 
@@ -52,6 +54,9 @@ class ScanLookupService {
         Map<String, dynamic>.from(data['transition']),
         isNewUnregistered: data['isNewUnregistered'] == true,
         isUnregistered: data['isUnregistered'] == true,
+        unassignedPickupEligible:
+            data['unassignedPickupEligible'] == true ||
+            data['isNewUnregistered'] == true,
         vehicle: data['vehicle'] is Map
             ? Map<String, dynamic>.from(data['vehicle'])
             : null,

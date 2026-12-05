@@ -34,7 +34,8 @@ try {
         $db->beginTransaction();
         $data = saveVehicleBatch($db, (int) ($input['accId'] ?? 0), (string) ($input['action'] ?? ''), $input['bottleNumbers'], $input['jumpDetails'] ?? [],
             $input['loadContext'] ?? null, $input['requestKey'] ?? null,
-            isset($input['targetBatchId']) ? (int) $input['targetBatchId'] : null);
+            isset($input['targetBatchId']) ? (int) $input['targetBatchId'] : null,
+            ($input['createNewBatch'] ?? false) === true);
         $db->commit();
     } else {
         http_response_code(405);

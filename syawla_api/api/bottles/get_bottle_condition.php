@@ -17,22 +17,18 @@ try {
     $bottle = getBottleCondition($db, $number);
     if (!$bottle && ($preview = unregisteredQrPreview($number))) {
         $eventType = (string) ($_GET['eventType'] ?? '');
-        if (!isset(SCAN_EXPECTED_PREVIOUS[$eventType])) {
-            throw new InvalidArgumentException('Invalid scan type.');
-        }
-        $preview['transition'] = [
-            'isCycleJump' => $eventType !== 'REFILL_SCAN',
-            'previousScanEventId' => null,
-            'previousEventType' => null,
-            'expectedPreviousEventType' => SCAN_EXPECTED_PREVIOUS[$eventType],
-        ];
+        $preview['transition'] = firstScanTransition($eventType);
         $preview['vehicle'] = $preview;
+        $preview['unassignedPickupEligible'] = true;
         echo json_encode(['success' => true, 'data' => $preview]);
         exit;
     }
     if (!$bottle) {
         throw new OutOfBoundsException('Bottle not found.');
     }
+    $eligible = $db->prepare('SELECT 1 FROM order_delivery_transaction WHERE BottleID = ? LIMIT 1');
+    $eligible->execute([$bottle['bottleId']]);
+    $bottle['unassignedPickupEligible'] = !$eligible->fetchColumn();
     // A scanner needs both state and history; return them in one round trip.
     $eventType = (string) ($_GET['eventType'] ?? '');
     if ($eventType !== '') {

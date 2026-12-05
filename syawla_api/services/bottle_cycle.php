@@ -184,7 +184,7 @@ function verifyVehicleBottle(PDO $db, int $accId, string $number, string $action
     return $bottle + ['cycle' => $cycle];
 }
 
-function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, array $jumpDetails = [], ?array $loadContext = null, ?string $requestKey = null, ?int $targetBatchId = null): array
+function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, array $jumpDetails = [], ?array $loadContext = null, ?string $requestKey = null, ?int $targetBatchId = null, bool $createNewBatch = false): array
 {
     if (!$db->inTransaction()) throw new LogicException('Vehicle scans require a transaction.');
     requireCycleRider($db, $accId);
@@ -202,6 +202,8 @@ function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, a
     ksort($normalized);
     $carried = [];
     $requestHash = hash('sha256', json_encode([$action, $normalized, $jumpDetails, $loadContext, $targetBatchId], JSON_THROW_ON_ERROR));
+    if ($createNewBatch) $requestHash = hash('sha256', json_encode([$action, $normalized, $jumpDetails, $loadContext, $targetBatchId, true], JSON_THROW_ON_ERROR));
+    if ($createNewBatch && ($action !== 'LOAD' || $loadContext === null)) throw new InvalidArgumentException('A reviewed load is required to start a new batch.');
     if ($requestKey !== null && !preg_match('/\A[a-zA-Z0-9-]{16,64}\z/', $requestKey)) {
         throw new InvalidArgumentException('Invalid batch request key.');
     }
@@ -239,7 +241,7 @@ function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, a
         if (($open ? (int) $open['BatchID'] : null) !== $targetBatchId) {
             throw new DomainException('The loading batch changed or a bottle was delivered. Reopen loading to review it.');
         }
-        foreach ($targetBatchId === null ? $current['bottles'] : [] as $b) {
+        foreach ($targetBatchId === null || $createNewBatch ? $current['bottles'] : [] as $b) {
             $key = strtolower($b['bottleNumber']);
             if (!isset($normalized[$key])) throw new DomainException('All confirmed carry-over bottles must remain in the new batch.');
             $carried[$key] = $b;
@@ -261,7 +263,7 @@ function saveVehicleBatch(PDO $db, int $accId, string $action, array $numbers, a
             array_key_exists('previousScanEventId', $details) ? ($details['previousScanEventId'] ?? 0) : null);
         $verified[] = $bottle + ['transition' => $transition];
     }
-    if ($action === 'LOAD' && $targetBatchId !== null) {
+    if ($action === 'LOAD' && $targetBatchId !== null && !$createNewBatch) {
         $batchId = $targetBatchId;
         $batchCode = $open['BatchCode'];
         $tripNumber = (int) $open['TripNumber'];

@@ -25,8 +25,8 @@ function saveUnassignedPickupBatch(PDO $db, int $accId, array $bottles): array
         saveUnregisteredQr($db, $number, $accId, (int) ($item['bottleTypeId'] ?? 0), true, $item['bottleOwner'] ?? null);
         $bottle = getBottleCondition($db, $number, true);
         $id = $bottle['bottleId'];
-        $eligible = $db->prepare('SELECT 1 FROM unregistered_qrs u WHERE u.BottleID = ?
-            AND NOT EXISTS (SELECT 1 FROM order_delivery_transaction odt WHERE odt.BottleID = u.BottleID)');
+        $eligible = $db->prepare('SELECT 1 FROM bottles b WHERE b.BottleID = ?
+            AND NOT EXISTS (SELECT 1 FROM order_delivery_transaction odt WHERE odt.BottleID = b.BottleID)');
         $eligible->execute([$id]);
         if (!$eligible->fetchColumn()) throw new DomainException("Bottle $number must be picked up through its assigned order.");
         requireHealthyBottle($db, $id, true);
@@ -40,6 +40,7 @@ function saveUnassignedPickupBatch(PDO $db, int $accId, array $bottles): array
         $gps = [];
         foreach (['latitude' => 90, 'longitude' => 180, 'accuracy' => null] as $field => $limit) {
             $value = $item[$field] ?? null;
+            if ($value === null) throw new InvalidArgumentException('Pickup location and accuracy are required.');
             if ($value !== null && (!is_numeric($value) || !is_finite((float) $value)
                 || ($limit !== null ? abs((float) $value) > $limit : (float) $value < 0))) {
                 throw new InvalidArgumentException('Invalid pickup location.');

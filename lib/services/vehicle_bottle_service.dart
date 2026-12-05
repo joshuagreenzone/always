@@ -55,6 +55,7 @@ class VehicleBottleService {
     Map<String, dynamic>? loadContext,
     String? requestKey,
     int? targetBatchId,
+    bool createNewBatch = false,
   }) => _request('POST', {
     'accId': accId,
     'bottleNumbers': numbers,
@@ -63,5 +64,6 @@ class VehicleBottleService {
     'loadContext': ?loadContext,
     'requestKey': ?requestKey,
     'targetBatchId': ?targetBatchId,
+    if (createNewBatch) 'createNewBatch': true,
   });
 }
